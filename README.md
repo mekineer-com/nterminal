@@ -75,6 +75,10 @@ cancel its current turn. Other CLIs and the compose editor keep normal `Esc` beh
 
 In Claude Code fullscreen TUI, use **Shift+drag** to create a terminal-level selection before `Ctrl+Shift+Down`. In Gemini CLI and plain shells, normal drag works.
 
+Grok Build also captures mouse input. Use **Shift+drag**, then `Ctrl+Shift+Down`.
+Grok's own mouse/keyboard highlight is not a terminal selection and cannot be
+read by this shortcut. Fullscreen alone does not determine selection ownership.
+
 For Codex CLI, **Scrollback** mode supports NTerminal's normal selection and
 drag-to-editor workflows. Codex's newer **Fullscreen** mode owns mouse selection:
 **Shift+drag** creates a terminal-level selection for `Ctrl+Shift+Down`, but
