@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the actual compose menu action and Undo without a terminal/session."""
+"""Check compose cleanup and paste without a terminal/session."""
 import os
 from pathlib import Path
 import re
@@ -10,14 +10,20 @@ root = Path(__file__).resolve().parents[1]
 source = (root / 'src/compose.cpp').read_text()
 menu = re.search(r'    m_editor->setContextMenuPolicy.*?^    \}\);', source, re.M | re.S)
 normalizer = re.search(r'^QString ComposeInput::normalizeSelection.*?^\}', source, re.M | re.S)
-assert menu and normalizer
+editor = re.search(r'^class ComposeEditor.*?^\};', source, re.M | re.S)
+assert menu and normalizer and editor
 fixture = r'''
 #include <QtWidgets>
+#include <functional>
+#include <QScopedValueRollback>
 #include <limits>
 #include "qterminalutils.h"
+'''+editor.group()+r'''
 class ComposeInput : public QObject {
 public:
-    QPlainTextEdit *m_editor = new QPlainTextEdit;
+    QPlainTextEdit *m_editor = new ComposeEditor(nullptr, [this](const QString &text) {
+        return normalizeSelection(text);
+    });
     ComposeInput() {
 '''+menu.group()+r'''
     }
@@ -62,6 +68,35 @@ int main(int argc, char **argv) {
     editor->setReadOnly(true);
     input.clean(false);
     Q_ASSERT(editor->toPlainText() == selected);
+    editor->setReadOnly(false);
+    QApplication::clipboard()->setText("\nfirst  \r\n  second \t\n\n");
+    for (bool contextMenu : {false, true}) {
+        editor->setPlainText("prefix SELECT suffix");
+        cursor = editor->textCursor();
+        cursor.setPosition(7);
+        cursor.setPosition(13, QTextCursor::KeepAnchor);
+        editor->setTextCursor(cursor);
+        if (contextMenu) {
+            QMenu *menu = editor->createStandardContextMenu();
+            QAction *paste = menu->findChild<QAction*>("edit-paste");
+            Q_ASSERT(paste && paste->isEnabled());
+            paste->trigger();
+            delete menu;
+        } else {
+            QKeyEvent paste(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+            QApplication::sendEvent(editor, &paste);
+        }
+        Q_ASSERT(editor->toPlainText() == "prefix first\nsecond suffix");
+        editor->undo();
+        Q_ASSERT_X(editor->toPlainText() == "prefix SELECT suffix", "paste undo", "original restored");
+    }
+    QApplication::clipboard()->setText("\n  \t\n");
+    editor->paste();
+    Q_ASSERT_X(editor->toPlainText() == "prefix SELECT suffix", "empty paste", "selection preserved");
+    editor->setReadOnly(true);
+    QApplication::clipboard()->setText("replacement");
+    editor->paste();
+    Q_ASSERT_X(editor->toPlainText() == "prefix SELECT suffix", "read-only paste", "no insertion");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='nterminal-cleanup-') as directory:
@@ -72,4 +107,4 @@ with tempfile.TemporaryDirectory(prefix='nterminal-cleanup-') as directory:
                     '-I'+str(root / 'src'), '-o', str(work / 'check'), *flags], check=True)
     subprocess.run([str(work / 'check')], env=dict(os.environ, QT_QPA_PLATFORM='offscreen',
                    HOME=directory, XDG_CONFIG_HOME=directory), check=True, timeout=10)
-print('PASS: selection/whole editor, one-step Undo, and read-only menu state')
+print('PASS: cleanup, keyboard/menu paste, one-step Undo, empty paste and read-only state')

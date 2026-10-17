@@ -19,9 +19,11 @@
 #include <QMimeData>
 #include <QMenu>
 #include <QAction>
+#include <QScopedValueRollback>
 #include <cmath>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 #include "tabwidget.h"
 #include "termwidgetholder.h"
@@ -29,6 +31,43 @@
 #include "qterminalutils.h"
 
 namespace {
+
+class ComposeEditor : public QPlainTextEdit
+{
+public:
+    ComposeEditor(QWidget *parent, std::function<QString(const QString &)> cleanup)
+        : QPlainTextEdit(parent), m_cleanup(std::move(cleanup)) {}
+
+protected:
+    void insertFromMimeData(const QMimeData *source) override
+    {
+        if (m_dropping)
+        {
+            QPlainTextEdit::insertFromMimeData(source);
+            return;
+        }
+        if (source->hasText())
+        {
+            const QString cleaned = m_cleanup(source->text());
+            if (!cleaned.isEmpty())
+            {
+                QMimeData normalized;
+                normalized.setText(cleaned);
+                QPlainTextEdit::insertFromMimeData(&normalized);
+            }
+        }
+    }
+
+    void dropEvent(QDropEvent *event) override
+    {
+        QScopedValueRollback<bool> dropping(m_dropping, true);
+        QPlainTextEdit::dropEvent(event);
+    }
+
+private:
+    std::function<QString(const QString &)> m_cleanup;
+    bool m_dropping = false;
+};
 
 QString readProcCmdline(int pid)
 {
@@ -67,7 +106,9 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
         return;
     }
 
-    m_editor = new QPlainTextEdit(container);
+    m_editor = new ComposeEditor(container, [this](const QString &text) {
+        return normalizeSelection(text);
+    });
     m_editor->setObjectName(QStringLiteral("composeInput"));
     m_editor->setFrameShape(QFrame::NoFrame);
     m_editor->setTabChangesFocus(false);
