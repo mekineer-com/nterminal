@@ -8,14 +8,11 @@
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include <QKeyEvent>
-#include <QMouseEvent>
 #include <QMetaObject>
 #include <QScrollBar>
 #include <QRegularExpression>
 #include <QFile>
 #include <QPointer>
-#include <QApplication>
-#include <QDrag>
 #include <QMimeData>
 #include <QMenu>
 #include <QAction>
@@ -120,8 +117,6 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
     m_editor->document()->setDocumentMargin(2);
     m_editor->setPlaceholderText(tr("Compose: Enter newline, Ctrl+Enter send, F6 raw mode"));
     m_editor->setStyleSheet(QStringLiteral("QPlainTextEdit#composeInput { border: 0; }"));
-
-    m_editor->viewport()->installEventFilter(this);
 
     m_editor->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_editor, &QPlainTextEdit::customContextMenuRequested, this, [this](const QPoint &pos) {
@@ -266,59 +261,6 @@ void ComposeInput::setRawInputMode(bool raw)
         applyCurrentTerminalOffset();
         m_editor->setFocus(Qt::OtherFocusReason);
     }
-}
-
-bool ComposeInput::eventFilter(QObject *watched, QEvent *event)
-{
-    if (m_editor == nullptr || watched != m_editor->viewport())
-    {
-        return false;
-    }
-
-    if (event->type() == QEvent::MouseButtonPress)
-    {
-        const auto *me = static_cast<QMouseEvent*>(event);
-        const QTextCursor selection = m_editor->textCursor();
-        const int position = m_editor->cursorForPosition(me->position().toPoint()).position();
-        m_composeDragCandidate = me->button() == Qt::LeftButton
-            && selection.hasSelection()
-            && position >= selection.selectionStart()
-            && position < selection.selectionEnd();
-        m_composeDragStart = me->position().toPoint();
-    }
-    else if (event->type() == QEvent::MouseButtonRelease)
-    {
-        m_composeDragCandidate = false;
-    }
-    else if (event->type() == QEvent::MouseMove)
-    {
-        auto *me = static_cast<QMouseEvent*>(event);
-        if (m_composeDragCandidate && (me->buttons() & Qt::LeftButton)
-            && (me->position().toPoint() - m_composeDragStart).manhattanLength()
-                >= QApplication::startDragDistance())
-        {
-            m_composeDragCandidate = false;
-            auto *mimeData = new QMimeData;
-            QString draggedText = m_editor->textCursor().selectedText();
-            draggedText.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
-            draggedText.replace(QChar::LineSeparator, QLatin1Char('\n'));
-            mimeData->setText(draggedText);
-            QDrag drag(m_editor->viewport());
-            drag.setMimeData(mimeData);
-            drag.exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
-            return true;
-        }
-
-        if (m_editor->isVisible() && (me->buttons() & Qt::LeftButton))
-        {
-            const QRect r = m_editor->viewport()->rect();
-            if (!r.contains(me->position().toPoint()))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 ComposeInput::Cli ComposeInput::detectCli(TermWidgetImpl *impl)

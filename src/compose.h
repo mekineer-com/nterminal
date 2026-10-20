@@ -4,11 +4,9 @@
 #include <functional>
 
 #include <QObject>
-#include <QPoint>
 
 class QPlainTextEdit;
 class QWidget;
-class QEvent;
 class TabWidget;
 class TermWidgetImpl;
 class TermWidget;
@@ -33,9 +31,6 @@ public:
 
     TermWidgetImpl *currentImpl();
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-
 private:
     enum class Cli { Claude, Gemini, Codex, Unknown };
     TermWidget *currentTermWidget();
@@ -58,8 +53,6 @@ private:
     bool m_active = false;
     bool m_rawMode = false;
     bool m_submitInProgress = false;
-    bool m_composeDragCandidate = false;
-    QPoint m_composeDragStart;
 };
 
 #endif
