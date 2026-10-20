@@ -1,6 +1,6 @@
 # NTerminal Maintainer Notes
 
-Last updated: 2026-10-01
+Last updated: 2026-10-20
 
 Audience: maintainers and contributors.
 
@@ -156,6 +156,17 @@ Future root-fix direction:
 - Gemini `?` timing values are empirical and may need tuning on slower systems.
 
 ## Build / Smoke Test
+
+Compose dragging uses Qt's native source engine. Qt6.10.3 needs the
+[lifecycle correction](test/qt6-native-drag.patch); the former manual engine
+broke cross-window delivery and is removed. See [runtime notes](test/native-qt-drag.md).
+For a matching patched Qt Widgets runtime outside system paths, pass
+`-DCMAKE_BUILD_RPATH=/path/to/patched/qt-libs` when configuring. Keep its version
+matched to the system Qt Core/Gui; check this dependency before Qt upgrades.
+Do not export LD_LIBRARY_PATH from the terminal launcher to its child programs.
+
+When replacing a library used by open terminals, build to staging directories
+and replace files by rename rather than overwriting their mapped contents.
 
 ```sh
 git clone --recurse-submodules https://github.com/mekineer-com/nterminal.git

@@ -27,6 +27,11 @@ git submodule update --init
 
 Build:
 
+Qt 6.10.3 needs the [native-drag lifecycle patch](test/qt6-native-drag.patch)
+to prevent a completed editor drag from starting again on a later click.
+See [runtime and build notes](test/native-qt-drag.md) before building against
+unpatched Qt. The compose editor uses Qt's own drag engine.
+
 ```sh
 mkdir build && cd build
 cmake ..
