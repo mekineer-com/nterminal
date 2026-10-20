@@ -1,0 +1,75 @@
+--- a/src/widgets/widgets/qwidgettextcontrol_p.h
++++ b/src/widgets/widgets/qwidgettextcontrol_p.h
+@@ -149,6 +149,7 @@
+ 
+     void setDragEnabled(bool enabled);
+     bool isDragEnabled() const;
++    bool isMousePressed() const;
+ 
+     bool isWordSelectionEnabled() const;
+     void setWordSelectionEnabled(bool enabled);
+--- a/src/widgets/widgets/qwidgettextcontrol.cpp
++++ b/src/widgets/widgets/qwidgettextcontrol.cpp
+@@ -519,6 +519,9 @@
+ #if QT_CONFIG(draganddrop)
+     Q_Q(QWidgetTextControl);
+     mousePressed = false;
++    mightStartDrag = false;
++    selectedWordOnDoubleClick = QTextCursor();
++    selectedBlockOnTrippleClick = QTextCursor();
+     if (!contextWidget)
+         return;
+     QMimeData *data = q->createMimeDataFromSelection();
+@@ -1873,6 +1876,7 @@
+ 
+     if (button == Qt::LeftButton
+         && (interactionFlags & Qt::TextSelectableByMouse)) {
++        mousePressed = true;
+ 
+ #if QT_CONFIG(draganddrop)
+         mightStartDrag = false;
+@@ -2663,6 +2667,12 @@
+     return d->dragEnabled;
+ }
+ 
++bool QWidgetTextControl::isMousePressed() const
++{
++    Q_D(const QWidgetTextControl);
++    return d->mousePressed;
++}
++
+ void QWidgetTextControl::setWordSelectionEnabled(bool enabled)
+ {
+     Q_D(QWidgetTextControl);
+--- a/src/widgets/widgets/qplaintextedit.cpp
++++ b/src/widgets/widgets/qplaintextedit.cpp
+@@ -1579,11 +1579,17 @@
+             visible.adjust(qMin(visible.width()/3,20), qMin(visible.height()/3,20),
+                            -qMin(visible.width()/3,20), -qMin(visible.height()/3,20));
+         } else {
++            if (!d->control->isMousePressed()) {
++                d->autoScrollTimer.stop();
++                return;
++            }
+             const QPoint globalPos = QCursor::pos();
+             pos = d->viewport->mapFromGlobal(globalPos);
+             QMouseEvent ev(QEvent::MouseMove, pos, d->viewport->mapTo(d->viewport->topLevelWidget(), pos), globalPos,
+                            Qt::LeftButton, Qt::LeftButton, QGuiApplication::keyboardModifiers());
+             mouseMoveEvent(&ev);
++            if (e->timerId() != d->autoScrollTimer.timerId())
++                return;
+         }
+         int deltaY = qMax(pos.y() - visible.top(), visible.bottom() - pos.y()) - visible.height();
+         int deltaX = qMax(pos.x() - visible.left(), visible.right() - pos.x()) - visible.width();
+@@ -2055,8 +2061,10 @@
+     d->inDrag = false; // paranoia
+     const QPoint pos = e->position().toPoint();
+     d->sendControlEvent(e);
+-    if (!(e->buttons() & Qt::LeftButton))
++    if (!(e->buttons() & Qt::LeftButton) || !d->control->isMousePressed()) {
++        d->autoScrollTimer.stop();
+         return;
++    }
+     if (e->source() == Qt::MouseEventNotSynthesized) {
+         const QRect visible = d->viewport->rect();
+         if (visible.contains(pos))
