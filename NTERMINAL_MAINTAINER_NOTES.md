@@ -44,6 +44,18 @@ Rule of thumb:
 
 ## Compose Mode Contract
 
+### Selection drag ownership
+
+Let QPlainTextEdit initiate and finish selection drags. The compose event filter
+must pass selected-text mouse movement through, including movement outside the
+editor; it still blocks out-of-editor auto-scroll during ordinary selection.
+Starting a separate QDrag here bypasses Qt's text-control mouse-state cleanup
+and breaks cross-process drops on the tested Qt 6.10.3/Openbox setup.
+Native Qt also owns move/copy completion and multiline MIME conversion.
+Clipboard paste cleanup remains separate through ComposeEditor's drop guard.
+Run `sh test/compose-drag.sh` for cross-process move/copy, incoming plain-editor
+drops, cancellation and within-editor move/copy with exact whitespace checks.
+
 Enabled with `NTERMINAL_COMPOSE=1`.
 
 What users expect:

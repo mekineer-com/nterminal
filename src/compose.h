@@ -4,7 +4,6 @@
 #include <functional>
 
 #include <QObject>
-#include <QPoint>
 
 class QPlainTextEdit;
 class QWidget;
@@ -59,7 +58,6 @@ private:
     bool m_rawMode = false;
     bool m_submitInProgress = false;
     bool m_composeDragCandidate = false;
-    QPoint m_composeDragStart;
 };
 
 #endif

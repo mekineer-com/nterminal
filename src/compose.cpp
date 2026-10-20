@@ -14,8 +14,6 @@
 #include <QRegularExpression>
 #include <QFile>
 #include <QPointer>
-#include <QApplication>
-#include <QDrag>
 #include <QMimeData>
 #include <QMenu>
 #include <QAction>
@@ -284,7 +282,6 @@ bool ComposeInput::eventFilter(QObject *watched, QEvent *event)
             && selection.hasSelection()
             && position >= selection.selectionStart()
             && position < selection.selectionEnd();
-        m_composeDragStart = me->position().toPoint();
     }
     else if (event->type() == QEvent::MouseButtonRelease)
     {
@@ -293,20 +290,10 @@ bool ComposeInput::eventFilter(QObject *watched, QEvent *event)
     else if (event->type() == QEvent::MouseMove)
     {
         auto *me = static_cast<QMouseEvent*>(event);
-        if (m_composeDragCandidate && (me->buttons() & Qt::LeftButton)
-            && (me->position().toPoint() - m_composeDragStart).manhattanLength()
-                >= QApplication::startDragDistance())
+        if (m_composeDragCandidate && (me->buttons() & Qt::LeftButton))
         {
-            m_composeDragCandidate = false;
-            auto *mimeData = new QMimeData;
-            QString draggedText = m_editor->textCursor().selectedText();
-            draggedText.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
-            draggedText.replace(QChar::LineSeparator, QLatin1Char('\n'));
-            mimeData->setText(draggedText);
-            QDrag drag(m_editor->viewport());
-            drag.setMimeData(mimeData);
-            drag.exec(Qt::CopyAction | Qt::MoveAction, Qt::MoveAction);
-            return true;
+            // Qt must start and finish the drag to reset its mouse state.
+            return false;
         }
 
         if (m_editor->isVisible() && (me->buttons() & Qt::LeftButton))
