@@ -19,3 +19,27 @@ Normal selection auto-scrolling is restored; the former stay-put compromise is
 not a hard requirement. The isolated regression suite and real-desktop
 cross-window trial passed before host deployment was authorized. Upstream
 proposals and runtime packaging remain separate work.
+
+## Causal Recheck: October 26
+
+Marcos asked whether our stay-put workaround caused the repeated-paste problem,
+making the Qt contribution unnecessary. Fresh isolated tests used direct native
+QPlainTextEdit/QTextEdit instances with no NTerminal, subclass or input filter.
+Stock Qt6.10.3 produced three drag starts from one gesture in both editors.
+In the plain-text Copy case, the subsequent focus click left two payload copies.
+The deployed plain-text correction produced one copy and passed all eleven
+lifecycle checks, including held-outside selection scrolling. Runtime paths
+were checked: system Widgets for stock, private Widgets for the correction.
+
+Thus the reproduced Qt defect does not require stay-put. This does not prove
+the exact cause of the first historical incident or clear our patch of every
+possible selection regression. The upstream change also covers QTextEdit;
+the deployed runtime is the earlier plain-text repair, not that complete change.
+
+Marcos now reports selection freezing at every compose edge, even while held
+outside, including newer windows. Current isolated NTerminal tests have not
+reproduced that freeze, including a run with a private copy of Marcos's settings.
+Aster/Tycho still map an older executable; other windows
+map the deployed build, so mixed versions alone do not resolve the report.
+No production code or runtime was changed during this recheck. Evidence:
+`~/gemini-cli/_debug/nterminal-selection-20261026/causal-check/`.
