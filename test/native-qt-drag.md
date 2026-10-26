@@ -43,3 +43,10 @@ Aster/Tycho still map an older executable; other windows
 map the deployed build, so mixed versions alone do not resolve the report.
 No production code or runtime was changed during this recheck. Evidence:
 `~/gemini-cli/_debug/nterminal-selection-20261026/causal-check/`.
+
+Follow-up: Marcos tested the current build in a disposable window on the real
+desktop and confirmed fluent selection in every direction without waiting.
+He then identified the missed restart: only three agent windows had been
+replaced. Aster/Tycho retained the old stay-put build. No new code fix needed;
+leave replacement of those live agent windows to Marcos. The disposable test
+has exited; no agent window was closed.
