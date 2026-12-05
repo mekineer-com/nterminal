@@ -61,3 +61,27 @@ assert start >= 0, 'Missing explicit paste marker'
 assert actual[start:] == b'\x1b[200~' + expected + b'\x1b[201~\r', repr(actual[-80:])
 print(f'PASS: {len(expected)} bytes, 4000 newlines retained, exactly one submit')
 PY
+
+offset=$(wc -c < "$tmp/received")
+xdotool type 'before PICK after'
+select_pick() {
+    xdotool key Home key --repeat 7 Right key --repeat 4 shift+Right
+}
+select_pick
+xdotool key ctrl+shift+Up ctrl+shift+Down End ctrl+shift+Up ctrl+shift+Down
+sleep 0.3
+before_submit=$(wc -c < "$tmp/received")
+select_pick
+xdotool key ctrl+Return
+sleep 0.5
+xdotool key ctrl+shift+Up
+sleep 0.3
+python3 - "$tmp/received" "$offset" "$before_submit" <<'PY'
+from pathlib import Path
+import sys
+data = Path(sys.argv[1]).read_bytes()
+offset, before_submit = map(int, sys.argv[2:])
+assert data[offset:before_submit] == b'PICKbefore PICK after', 'transfer erased, submitted, or sent the wrong text'
+assert data[before_submit:].endswith(b'\x1b[200~PICK\x1b[201~\rbefore  after'), 'selected submit or remaining draft differed'
+print('PASS: both transfer modes insert only text; selected submit leaves the rest of the draft')
+PY

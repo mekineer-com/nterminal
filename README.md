@@ -67,9 +67,9 @@ stty susp ^]
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Enter` | Send editor contents and execute (editor focus only) |
+| `Ctrl+Enter` | Send and execute the editor selection, or the whole draft if nothing is selected (editor focus only). Unselected text stays in the editor. |
 | `Ctrl+Numpad Enter` | Same as above |
-| `Ctrl+Shift+Up` | Transfer editor selection, or all contents if none, to terminal input (no execute) |
+| `Ctrl+Shift+Up` | Insert the editor selection, or the whole draft if nothing is selected, at the terminal input cursor without submitting |
 | `Ctrl+Shift+Down` | Pull terminal selection into editor |
 | `F6` | Toggle compose/raw mode |
 

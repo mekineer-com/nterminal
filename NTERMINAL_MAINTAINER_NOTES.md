@@ -48,8 +48,8 @@ Enabled with `NTERMINAL_COMPOSE=1`.
 
 What users expect:
 - Enter inserts newline.
-- Ctrl+Enter submits.
-- Ctrl+Shift+Up transfers editor text to terminal without submit.
+- Ctrl+Enter submits the selection or, if there is none, the whole draft.
+- Ctrl+Shift+Up inserts the same choice at the terminal cursor without clearing or submitting.
 - Ctrl+Shift+Down pulls selected terminal text into editor.
 - F6 toggles raw mode.
 

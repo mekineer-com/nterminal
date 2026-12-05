@@ -448,21 +448,19 @@ void ComposeInput::send()
     if (m_editor == nullptr) return;
     if (m_submitInProgress) return;
 
-    QString text = m_editor->toPlainText();
+    QTextCursor cursor = m_editor->textCursor();
+    QString text = composeTransferText(cursor);
     if (text.trimmed().isEmpty()) return;
 
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
     const Cli cli = detectCli(impl);
-    // Ctrl+Enter inserts a newline before the shortcut fires; strip only the trailing one.
-    if (text.endsWith(QStringLiteral("\r\n")))
+    // Keep selections verbatim; whole-draft submit strips one trailing newline.
+    if (!cursor.hasSelection())
     {
-        text.chop(2);
-    }
-    else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r')))
-    {
-        text.chop(1);
+        if (text.endsWith(QStringLiteral("\r\n"))) text.chop(2);
+        else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) text.chop(1);
     }
 
     m_submitInProgress = true;
@@ -527,7 +525,10 @@ void ComposeInput::send()
         });
     }
 
-    m_editor->clear();
+    if (cursor.hasSelection())
+        cursor.removeSelectedText();
+    else
+        m_editor->clear();
     updateHeight();
 
     if (m_rawMode)
@@ -561,35 +562,12 @@ void ComposeInput::transferToTerminal()
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
-    const Cli cli = detectCli(impl);
-    QPointer<TermWidgetImpl> target(impl);
-
-    if (cli == Cli::Claude)
-    {
-        clearClaudeTerminalInput(impl, [this, text, target]() {
-            TermWidgetImpl *i = target.data();
-            if (i == nullptr) return;
-            i->sendText(QStringLiteral("\x1b[200~") + text + QStringLiteral("\x1b[201~"));
-            focusTerminal();
-        });
-    }
-    else if (cli == Cli::Gemini)
-    {
-        clearTerminalInput(impl);
-        impl->sendText(QStringLiteral("?"));
-        QTimer::singleShot(100, this, [this, text, target]() {
-            TermWidgetImpl *i = target.data();
-            if (i == nullptr) return;
-            i->sendText(text);
-            focusTerminal();
-        });
-    }
+    if (detectCli(impl) == Cli::Claude)
+        text = QStringLiteral("\x1b[200~") + text + QStringLiteral("\x1b[201~");
     else
-    {
-        clearTerminalInput(impl);
-        impl->sendText(text);
-        focusTerminal();
-    }
+        impl->bracketText(text);
+    impl->sendText(text);
+    focusTerminal();
 }
 
 void ComposeInput::transferFromTerminal()
