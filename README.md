@@ -45,6 +45,11 @@ Enable compose mode at launch with `NTERMINAL_COMPOSE=1`.
 - Startup: compose editor is visible at bottom and focus starts in terminal.
 - Auto-grow limit: 12 lines by default (`NTERMINAL_COMPOSE_MAX_LINES` to override).
 - Raw input toggle: `F6` (hide editor and type directly into terminal).
+- Incoming text keeps its spacing by default. Set `CleanIncomingText=true` under
+  `[General]` in `~/.config/qterminal.org/qterminal.ini` to clean pasted text,
+  external drops, and Ctrl+Shift+Down transfers. Cleanup rejoins long wrapped
+  prose in agent replies but keeps paragraphs and list items separate.
+  Moving text within the same editor never applies cleanup.
 - Editor right-click: **Clean up spacing** applies the terminal-selection
   cleanup to highlighted text, or the whole editor if nothing is selected.
   Undo restores the original text.

@@ -132,6 +132,7 @@ void Properties::loadSettings()
     // For "Motion after paste", 2 (scrolling to bottom) makes more sense
     m_motionAfterPaste = m_settings->value(QLatin1String("MotionAfterPaste"), 2).toInt();
     m_disableBracketedPasteMode = m_settings->value(QLatin1String("DisableBracketedPasteMode"), false).toBool();
+    cleanIncomingText = m_settings->value(QLatin1String("CleanIncomingText"), false).toBool();
 
     /* fixed tabs width */
     fixedTabWidth = m_settings->value(QLatin1String("FixedTabWidth"), true).toBool();

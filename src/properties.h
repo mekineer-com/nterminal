@@ -82,6 +82,7 @@ class Properties
         bool hideTabBarWithOneTab;
         int m_motionAfterPaste;
         bool m_disableBracketedPasteMode;
+        bool cleanIncomingText;
 
         bool fixedTabWidth;
         int fixedTabWidthValue;

@@ -14,18 +14,19 @@
 #include <QFile>
 #include <QPointer>
 #include <QMimeData>
+#include <QDropEvent>
 #include <QMenu>
 #include <QAction>
 #include <QScopedValueRollback>
 #include <cmath>
 #include <algorithm>
-#include <limits>
 #include <utility>
 
 #include "tabwidget.h"
 #include "termwidgetholder.h"
 #include "termwidget.h"
 #include "qterminalutils.h"
+#include "properties.h"
 
 namespace {
 
@@ -38,7 +39,7 @@ public:
 protected:
     void insertFromMimeData(const QMimeData *source) override
     {
-        if (m_dropping)
+        if (m_internalDrop || !Properties::Instance()->cleanIncomingText)
         {
             QPlainTextEdit::insertFromMimeData(source);
             return;
@@ -57,13 +58,13 @@ protected:
 
     void dropEvent(QDropEvent *event) override
     {
-        QScopedValueRollback<bool> dropping(m_dropping, true);
+        QScopedValueRollback<bool> dropping(m_internalDrop, event->source() == this || event->source() == viewport());
         QPlainTextEdit::dropEvent(event);
     }
 
 private:
     std::function<QString(const QString &)> m_cleanup;
-    bool m_dropping = false;
+    bool m_internalDrop = false;
 };
 
 QString readProcCmdline(int pid)
@@ -390,57 +391,32 @@ QString ComposeInput::normalizeSelection(const QString &text) const
         cleaned.chop(1);
     }
 
-    // Strip QTermWidget's soft-wrap indentation (2 leading spaces on
-    // continuation lines) when first line is unindented.
-    QStringList lines = cleaned.split(QLatin1Char('\n'), Qt::KeepEmptyParts);
-    if (lines.size() > 1)
+    const auto lines = cleaned.split(QLatin1Char('\n'));
+    if (lines.size() < 2 || lines.first().startsWith(QLatin1Char(' ')) ||
+        lines.first().startsWith(QLatin1Char('\t'))) return cleaned;
+
+    const bool reply = lines.first().startsWith(QStringLiteral("● ")) ||
+                       lines.first().startsWith(QStringLiteral("• "));
+    // Ambiguous blocks (lists, quotes, code) keep their original line breaks.
+    static const QRegularExpression structured(QStringLiteral(
+        R"(^(?:\s|[-+*•●]\s|\d+[.)]\s|[#>|`~]))"));
+    QString result = lines.first();
+    const bool join = reply && !structured.match(result.mid(2)).hasMatch();
+    for (qsizetype i = 1; i < lines.size(); ++i)
     {
-        const QString &first = lines.at(0);
-        const bool firstIndented = first.startsWith(QLatin1Char(' ')) || first.startsWith(QLatin1Char('\t'));
-
-        int minContinuationIndent = std::numeric_limits<int>::max();
-        bool sawContinuation = false;
-        bool allContinuationHaveIndent = true;
-
-        for (int i = 1; i < lines.size(); ++i)
-        {
-            const QString &line = lines.at(i);
-            if (line.isEmpty()) continue;
-
-            sawContinuation = true;
-            int spaces = 0;
-            while (spaces < line.size() && line.at(spaces) == QLatin1Char(' '))
-            {
-                ++spaces;
-            }
-            if (spaces == 0)
-            {
-                allContinuationHaveIndent = false;
-                break;
-            }
-            minContinuationIndent = std::min(minContinuationIndent, spaces);
-        }
-
-        if (!firstIndented && sawContinuation && allContinuationHaveIndent && minContinuationIndent >= 2)
-        {
-            for (int i = 1; i < lines.size(); ++i)
-            {
-                QString &line = lines[i];
-                int toRemove = 0;
-                while (toRemove < 2 && toRemove < line.size() && line.at(toRemove) == QLatin1Char(' '))
-                {
-                    ++toRemove;
-                }
-                if (toRemove > 0)
-                {
-                    line.remove(0, toRemove);
-                }
-            }
-            cleaned = lines.join(QLatin1Char('\n'));
-        }
+        const QString &line = lines.at(i);
+        if (!line.isEmpty() && !line.startsWith(QStringLiteral("  "))) return cleaned;
+        if (reply && structured.match(line.mid(2)).hasMatch()) return cleaned;
     }
-
-    return cleaned;
+    for (qsizetype i = 1; i < lines.size(); ++i)
+    {
+        const QString &line = lines.at(i);
+        // Short lines may be deliberate; don't guess they wrapped at the screen edge.
+        result += join && !line.isEmpty() && lines.at(i - 1).size() >= 40
+            ? QLatin1Char(' ') : QLatin1Char('\n');
+        result += line.mid(2);
+    }
+    return result;
 }
 
 void ComposeInput::send()
@@ -581,8 +557,8 @@ void ComposeInput::transferFromTerminal()
 
     QString source = impl->selectedText(true);
 
-    const QString normalized = normalizeSelection(source);
-    if (normalized.isEmpty())
+    if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
+    if (source.isEmpty())
     {
         m_editor->setFocus(Qt::OtherFocusReason);
         return;
@@ -590,7 +566,7 @@ void ComposeInput::transferFromTerminal()
 
     setRawInputMode(false);
     m_editor->setFocus(Qt::OtherFocusReason);
-    m_editor->insertPlainText(normalized);
+    m_editor->insertPlainText(source);
     QMetaObject::invokeMethod(this, &ComposeInput::updateHeight, Qt::QueuedConnection);
 }
 

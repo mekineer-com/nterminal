@@ -18,6 +18,13 @@ fixture = r'''
 #include <QScopedValueRollback>
 #include <limits>
 #include "qterminalutils.h"
+struct Properties {
+    bool cleanIncomingText = false;
+    static Properties *Instance() {
+        static Properties properties;
+        return &properties;
+    }
+};
 '''+editor.group()+r'''
 class ComposeInput : public QObject {
 public:
@@ -46,6 +53,13 @@ public:
 '''+normalizer.group()+r'''
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    int failures = 0;
+    auto expect = [&](const char *label, const QString &actual, const QString &expected) {
+        if (actual != expected) {
+            qWarning() << label << "expected" << expected << "got" << actual;
+            ++failures;
+        }
+    };
     ComposeInput input;
     auto *editor = input.m_editor;
     editor->show();
@@ -69,6 +83,52 @@ int main(int argc, char **argv) {
     input.clean(false);
     Q_ASSERT(editor->toPlainText() == selected);
     editor->setReadOnly(false);
+    const QString first = QStringLiteral("A sentence long enough to wrap at the terminal edge");
+    const QString wrapped[] = { "● " + first + "\n  continues.", "• " + first + "\n  continues.\n\n  Another paragraph." };
+    const QString formatted[] = { "● " + first + " continues.", "• " + first + " continues.\n\nAnother paragraph." };
+    for (const QString &marker : {QStringLiteral("- "), QStringLiteral("1. "), QStringLiteral("• ")}) {
+        const QString list = QStringLiteral("• Here is a long introduction followed by two separate items:\n  ")
+                           + marker + "first item\n  " + marker + "next item";
+        expect("keep list items separate", input.normalizeSelection(list), list);
+    }
+    auto drop = [&](const QString &text) {
+        QMimeData mime;
+        mime.setText(text);
+        const QPoint pos = editor->cursorRect().center();
+        auto *viewport = editor->viewport();
+        // Synthetic events have no source widget, so this exercises external drops only.
+        QDragEnterEvent enter(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &enter);
+        Q_ASSERT(enter.isAccepted());
+        QDragMoveEvent move(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &move);
+        Q_ASSERT(move.isAccepted());
+        QDropEvent event(pos, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(viewport, &event);
+    };
+    for (int i = 0; i < 2; ++i) {
+        editor->setPlainText(wrapped[i]);
+        input.clean();
+        expect("manual cleanup of wrapped example", editor->toPlainText(), formatted[i]);
+        editor->undo();
+        expect("manual cleanup undo", editor->toPlainText(), wrapped[i]);
+    }
+    for (bool cleanup : {false, true}) {
+        Properties::Instance()->cleanIncomingText = cleanup;
+        for (int i = 0; i < 2; ++i) {
+            const QString &expected = cleanup ? formatted[i] : wrapped[i];
+            QApplication::clipboard()->setText(wrapped[i]);
+            editor->clear();
+            editor->paste();
+            expect(cleanup ? "opt-in paste" : "default paste", editor->toPlainText(), expected);
+            editor->clear();
+            drop(wrapped[i]);
+            expect(cleanup ? "opt-in external drop" : "default external drop",
+                   editor->toPlainText(), expected);
+            editor->undo();
+            expect("external drop undo", editor->toPlainText(), QString());
+        }
+    }
     QApplication::clipboard()->setText("\nfirst  \r\n  second \t\n\n");
     for (bool contextMenu : {false, true}) {
         editor->setPlainText("prefix SELECT suffix");
@@ -97,6 +157,7 @@ int main(int argc, char **argv) {
     QApplication::clipboard()->setText("replacement");
     editor->paste();
     Q_ASSERT_X(editor->toPlainText() == "prefix SELECT suffix", "read-only paste", "no insertion");
+    return failures != 0;
 }
 '''
 with tempfile.TemporaryDirectory(prefix='nterminal-cleanup-') as directory:
@@ -107,4 +168,4 @@ with tempfile.TemporaryDirectory(prefix='nterminal-cleanup-') as directory:
                     '-I'+str(root / 'src'), '-o', str(work / 'check'), *flags], check=True)
     subprocess.run([str(work / 'check')], env=dict(os.environ, QT_QPA_PLATFORM='offscreen',
                    HOME=directory, XDG_CONFIG_HOME=directory), check=True, timeout=10)
-print('PASS: cleanup, keyboard/menu paste, one-step Undo, empty paste and read-only state')
+print('PASS: wrapped examples, native/opt-in paste and external drops, Undo, empty and read-only paste')
