@@ -45,14 +45,11 @@ Properties::Properties(const QString& filename)
     //qDebug("Properties constructor called");
 
     m_watcher = new QFileSystemWatcher();
-    m_watcher->addPath(m_settings->fileName());
-    QObject::connect(m_watcher, &QFileSystemWatcher::fileChanged, [this](const QString &path) {
+    QObject::connect(m_watcher, &QFileSystemWatcher::fileChanged, [this]() {
         if (m_settings)
         {
             m_settings->sync();
             loadSettings();
-            if (!m_watcher->files().contains(path))
-                m_watcher->addPath(path);
         }
     });
 }
@@ -77,6 +74,9 @@ QFont Properties::defaultFont()
 
 void Properties::loadSettings()
 {
+    // Migration may just have created the file, or an editor replaced it.
+    if (!m_watcher->files().contains(m_settings->fileName()))
+        m_watcher->addPath(m_settings->fileName());
     guiStyle = m_settings->value(QLatin1String("guiStyle"), QString()).toString();
     if (!guiStyle.isNull())
         QApplication::setStyle(guiStyle);

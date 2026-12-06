@@ -12,7 +12,9 @@
 #include <QScrollBar>
 #include <QRegularExpression>
 #include <QFile>
+#include <QFileInfo>
 #include <QPointer>
+#include <QToolTip>
 #include <QMimeData>
 #include <QDropEvent>
 #include <QMenu>
@@ -39,7 +41,7 @@ public:
 protected:
     void insertFromMimeData(const QMimeData *source) override
     {
-        if (m_internalDrop || !Properties::Instance()->cleanIncomingText)
+        if (m_drop == Drop::Internal || !Properties::Instance()->cleanIncomingText)
         {
             QPlainTextEdit::insertFromMimeData(source);
             return;
@@ -52,42 +54,35 @@ protected:
                 QMimeData normalized;
                 normalized.setText(cleaned);
                 QPlainTextEdit::insertFromMimeData(&normalized);
+                return;
             }
         }
+        if (m_drop == Drop::External) m_drop = Drop::Rejected;
     }
 
     void dropEvent(QDropEvent *event) override
     {
-        QScopedValueRollback<bool> dropping(m_internalDrop, event->source() == this || event->source() == viewport());
+        const bool internal = event->source() == this || event->source() == viewport();
+        QScopedValueRollback<Drop> dropping(m_drop, internal ? Drop::Internal : Drop::External);
         QPlainTextEdit::dropEvent(event);
+        // An accepted Move tells the source to delete its selection.
+        if (m_drop == Drop::Rejected) event->ignore();
     }
 
 private:
     std::function<QString(const QString &)> m_cleanup;
-    bool m_internalDrop = false;
+    enum class Drop { None, Internal, External, Rejected };
+    Drop m_drop = Drop::None;
 };
 
-QString readProcCmdline(int pid)
+void clearInputPass(TermWidgetImpl *impl)
 {
-    if (pid <= 0)
+    for (int key : {Qt::Key_K, Qt::Key_U})
     {
-        return QString();
+        // The emulation translates releases into bytes too; send only the press.
+        QKeyEvent press(QEvent::KeyPress, key, Qt::ControlModifier);
+        impl->sendKeyEvent(&press);
     }
-
-    QFile file(QStringLiteral("/proc/%1/cmdline").arg(pid));
-    if (!file.open(QIODevice::ReadOnly))
-    {
-        return QString();
-    }
-
-    QByteArray raw = file.readAll();
-    if (raw.isEmpty())
-    {
-        return QString();
-    }
-
-    raw.replace('\0', ' ');
-    return QString::fromLocal8Bit(raw).trimmed();
 }
 
 } // namespace
@@ -98,7 +93,8 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
       m_tabulator(tabulator)
 {
     m_active = qEnvironmentVariableIsSet("NTERMINAL_COMPOSE")
-        || QCoreApplication::applicationName().toLower().contains(QStringLiteral("nterminal"));
+        ? qEnvironmentVariableIntValue("NTERMINAL_COMPOSE") == 1
+        : QCoreApplication::applicationName().contains(QStringLiteral("nterminal"), Qt::CaseInsensitive);
     if (!m_active)
     {
         return;
@@ -164,12 +160,6 @@ TermWidgetImpl *ComposeInput::currentImpl()
     if (h == nullptr) return nullptr;
     TermWidget *t = h->currentTerminal();
     return t != nullptr ? t->impl() : nullptr;
-}
-
-TermWidget *ComposeInput::currentTermWidget()
-{
-    TermWidgetHolder *h = m_tabulator->terminalHolder();
-    return h != nullptr ? h->currentTerminal() : nullptr;
 }
 
 void ComposeInput::updateHeight()
@@ -266,112 +256,33 @@ void ComposeInput::setRawInputMode(bool raw)
 
 ComposeInput::Cli ComposeInput::detectCli(TermWidgetImpl *impl)
 {
-    if (impl == nullptr)
+    const int foreground = impl->getForegroundProcessId();
+    const QString proc = QStringLiteral("/proc/%1/").arg(foreground > 0 ? foreground : impl->getShellPID());
+    QFile file(proc + QStringLiteral("cmdline"));
+    if (!file.open(QIODevice::ReadOnly)) return Cli::Unknown;
+
+    const auto args = file.readAll().split('\0');
+    const auto basename = [](const QByteArray &path) { return path.mid(path.lastIndexOf('/') + 1); };
+    QByteArray name = basename(args.value(0));
+    // The account launcher waits for Codex and remains the foreground group leader.
+    if (name == "sh" && basename(args.value(1)) == "codex-multi-auth-codex") return Cli::Codex;
+    if (name == "node" || name == "nodejs" || name == "python3" || name.startsWith("python3."))
     {
-        return Cli::Unknown;
+        // Only the script operand identifies the program, never later arguments.
+        const QByteArray script = args.value(1);
+        if (script.startsWith('-')) return Cli::Unknown;
+        name = basename(script);
+        if (name == "codex.js") return Cli::Codex;
+        if (script.endsWith("/@anthropic-ai/claude-code/cli.js")) return Cli::Claude;
     }
-
-    const int foregroundPid = impl->getForegroundProcessId();
-    const int shellPid = impl->getShellPID();
-
-    const QStringList candidates = {
-        readProcCmdline(foregroundPid),
-        readProcCmdline(shellPid)
-    };
-
-    for (const QString &candidate : candidates)
+    else if (name != "codex" && name != "claude" && name != "claude.exe")
     {
-        if (candidate.isEmpty())
-        {
-            continue;
-        }
-
-        const QString cmd = candidate.toLower();
-        if (cmd.contains(QStringLiteral("claude")))
-        {
-            return Cli::Claude;
-        }
-        if (cmd.contains(QStringLiteral("codex")))
-        {
-            return Cli::Codex;
-        }
-        if (cmd.contains(QStringLiteral("gemini")))
-        {
-            return Cli::Gemini;
-        }
+        // Native CLIs may replace argv[0] with a process title.
+        name = QFile::encodeName(QFileInfo(QFile::symLinkTarget(proc + QStringLiteral("exe"))).fileName());
     }
-
+    if (name == "codex") return Cli::Codex;
+    if (name == "claude" || name == "claude.exe") return Cli::Claude;
     return Cli::Unknown;
-}
-
-void ComposeInput::sendCtrlKey(TermWidgetImpl *impl, int key)
-{
-    if (impl == nullptr) return;
-    QKeyEvent press(QEvent::KeyPress, key, Qt::ControlModifier, QString());
-    QKeyEvent release(QEvent::KeyRelease, key, Qt::ControlModifier, QString());
-    impl->sendKeyEvent(&press);
-    impl->sendKeyEvent(&release);
-}
-
-void ComposeInput::sendKey(TermWidgetImpl *impl, int key)
-{
-    if (impl == nullptr) return;
-    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, QString());
-    QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, QString());
-    impl->sendKeyEvent(&press);
-    impl->sendKeyEvent(&release);
-}
-
-void ComposeInput::clearTerminalInput(TermWidgetImpl *impl)
-{
-    if (impl == nullptr) return;
-
-    const Cli cli = detectCli(impl);
-
-    if (cli == Cli::Gemini)
-    {
-        constexpr int kDownPasses = 8;
-        for (int i = 0; i < kDownPasses; ++i)
-        {
-            sendKey(impl, Qt::Key_Down);
-        }
-        impl->sendText(QString(QChar(0x05)));
-        constexpr int kPasses = 8;
-        for (int i = 0; i < kPasses; ++i)
-        {
-            impl->sendText(QString(QChar(0x15)));
-            sendKey(impl, Qt::Key_Backspace);
-        }
-        return;
-    }
-
-    constexpr int kPasses = 8;
-    for (int i = 0; i < kPasses; ++i)
-    {
-        sendCtrlKey(impl, Qt::Key_K);
-        sendCtrlKey(impl, Qt::Key_U);
-    }
-}
-
-void ComposeInput::clearClaudeTerminalInput(TermWidgetImpl *impl, const std::function<void()> &afterClear)
-{
-    constexpr int kPasses = 8;
-    constexpr int kPassIntervalMs = 25;
-    QPointer<TermWidgetImpl> target(impl);
-
-    // Claude batches burst input; pacing lets each multiline edit take effect.
-    for (int i = 0; i < kPasses; ++i)
-    {
-        QTimer::singleShot(i * kPassIntervalMs, this, [target]() {
-            TermWidgetImpl *current = target.data();
-            if (current == nullptr) return;
-            sendCtrlKey(current, Qt::Key_K);
-            sendCtrlKey(current, Qt::Key_U);
-        });
-    }
-    QTimer::singleShot(kPasses * kPassIntervalMs, this, [afterClear]() {
-        afterClear();
-    });
 }
 
 QString ComposeInput::normalizeSelection(const QString &text) const
@@ -391,29 +302,28 @@ QString ComposeInput::normalizeSelection(const QString &text) const
         cleaned.chop(1);
     }
 
+    if (!cleaned.startsWith(QStringLiteral("● ")) && !cleaned.startsWith(QStringLiteral("• ")))
+        return cleaned;
     const auto lines = cleaned.split(QLatin1Char('\n'));
-    if (lines.size() < 2 || lines.first().startsWith(QLatin1Char(' ')) ||
-        lines.first().startsWith(QLatin1Char('\t'))) return cleaned;
-
-    const bool reply = lines.first().startsWith(QStringLiteral("● ")) ||
-                       lines.first().startsWith(QStringLiteral("• "));
     // Ambiguous blocks (lists, quotes, code) keep their original line breaks.
     static const QRegularExpression structured(QStringLiteral(
-        R"(^(?:\s|[-+*•●]\s|\d+[.)]\s|[#>|`~]))"));
+        R"(^(?:\s|[-+*•●]\s|\d+[.)]\s|\*\*[^*]+:\*\*|[#>|`~⎿]))"));
     QString result = lines.first();
-    const bool join = reply && !structured.match(result.mid(2)).hasMatch();
+    if (structured.match(result.mid(2)).hasMatch()) return cleaned;
     for (qsizetype i = 1; i < lines.size(); ++i)
     {
         const QString &line = lines.at(i);
-        if (!line.isEmpty() && !line.startsWith(QStringLiteral("  "))) return cleaned;
-        if (reply && structured.match(line.mid(2)).hasMatch()) return cleaned;
-    }
-    for (qsizetype i = 1; i < lines.size(); ++i)
-    {
-        const QString &line = lines.at(i);
-        // Short lines may be deliberate; don't guess they wrapped at the screen edge.
-        result += join && !line.isEmpty() && lines.at(i - 1).size() >= 40
-            ? QLatin1Char(' ') : QLatin1Char('\n');
+        if (line.isEmpty())
+        {
+            result += QLatin1Char('\n');
+            continue;
+        }
+        if (!line.startsWith(QStringLiteral("  ")) || structured.match(line.mid(2)).hasMatch())
+            return cleaned;
+        const QString &previous = lines.at(i - 1);
+        // A short line may end deliberately. Don't partially reflow the reply.
+        if (!previous.isEmpty() && previous.size() < 40) return cleaned;
+        result += previous.isEmpty() ? QLatin1Char('\n') : QLatin1Char(' ');
         result += line.mid(2);
     }
     return result;
@@ -421,84 +331,50 @@ QString ComposeInput::normalizeSelection(const QString &text) const
 
 void ComposeInput::send()
 {
-    if (m_editor == nullptr) return;
-    if (m_submitInProgress) return;
+    if (m_editor == nullptr || m_submitInProgress) return;
 
     QTextCursor cursor = m_editor->textCursor();
     QString text = composeTransferText(cursor);
-    if (text.trimmed().isEmpty()) return;
+    // Enter supplies the last newline, including for a selection made with Shift+Down.
+    if (text.endsWith(QStringLiteral("\r\n"))) text.chop(2);
+    else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) text.chop(1);
+    if (text.trimmed().isEmpty())
+    {
+        if (cursor.hasSelection())
+            QToolTip::showText(m_editor->mapToGlobal(QPoint()), tr("The selection contains only whitespace."), m_editor);
+        return;
+    }
 
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
-
     const Cli cli = detectCli(impl);
-    // Keep selections verbatim; whole-draft submit strips one trailing newline.
-    if (!cursor.hasSelection())
-    {
-        if (text.endsWith(QStringLiteral("\r\n"))) text.chop(2);
-        else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) text.chop(1);
-    }
+    if (cli == Cli::Codex)
+        impl->bracketPaste(text, true); // Explicit paste completion clears Codex's burst Enter suppression.
 
     m_submitInProgress = true;
-    auto finish = [this]() { m_submitInProgress = false; };
     QPointer<TermWidgetImpl> target(impl);
+    auto submit = [this, target, text, cli]() {
+        if (!target) { m_submitInProgress = false; return; }
+        target->sendText(text);
+        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, target]() {
+            if (target) target->sendText(QString(QLatin1Char('\r')));
+            m_submitInProgress = false;
+        });
+    };
 
+    constexpr int passes = 8;
     if (cli == Cli::Claude)
     {
-        constexpr int kClaudeSubmitAfterTextDelayMs = 120;
-
-        clearClaudeTerminalInput(impl, [this, text, target, finish]() {
-            TermWidgetImpl *i = target.data();
-            if (i == nullptr) { finish(); return; }
-            i->sendText(text);
-            QTimer::singleShot(kClaudeSubmitAfterTextDelayMs, this, [target, finish]() {
-                TermWidgetImpl *i2 = target.data();
-                if (i2 != nullptr) i2->sendText(QString(QLatin1Char('\r')));
-                finish();
-            });
-        });
-    }
-    else if (cli == Cli::Gemini)
-    {
-        clearTerminalInput(impl);
-        // 200ms for clear to settle, then '?' fires help menu (dc11ca6).
-        QTimer::singleShot(200, this, [this, text, target, finish]() {
-            TermWidgetImpl *i = target.data();
-            if (i == nullptr) { finish(); return; }
-            i->sendText(QStringLiteral("?"));
-            QTimer::singleShot(100, this, [this, text, target, finish]() {
-                TermWidgetImpl *i2 = target.data();
-                if (i2 == nullptr) { finish(); return; }
-                i2->sendText(text);
-                QTimer::singleShot(200, this, [this, target, finish]() {
-                    TermWidgetImpl *i3 = target.data();
-                    if (i3 != nullptr) i3->sendText(QString(QLatin1Char('\r')));
-                    finish();
-                });
-            });
-        });
-    }
-    else if (cli == Cli::Codex)
-    {
-        clearTerminalInput(impl);
-        // Explicit paste completion clears Codex's burst Enter suppression.
-        impl->sendText(QStringLiteral("\x1b[200~") + text + QStringLiteral("\x1b[201~"));
-        QTimer::singleShot(100, this, [target, finish]() {
-            TermWidgetImpl *i = target.data();
-            if (i != nullptr) i->sendText(QString(QLatin1Char('\r')));
-            finish();
-        });
+        // Claude batches bursts. Give each clear pass time to edit a line.
+        constexpr int intervalMs = 25;
+        for (int i = 0; i < passes; ++i)
+            QTimer::singleShot(i * intervalMs, this, [target]() { if (target) clearInputPass(target); });
+        QTimer::singleShot(passes * intervalMs, this, submit);
     }
     else
     {
-        clearTerminalInput(impl);
-        // sendText("\r") not sendKey(Return) — avoids extra Enter in readline (0c1201c).
-        impl->sendText(text);
-        QTimer::singleShot(100, this, [target, finish]() {
-            TermWidgetImpl *i = target.data();
-            if (i != nullptr) i->sendText(QString(QLatin1Char('\r')));
-            finish();
-        });
+        for (int i = 0; i < passes; ++i) clearInputPass(impl);
+        submit();
     }
 
     if (cursor.hasSelection())
@@ -519,7 +395,7 @@ void ComposeInput::send()
 
 void ComposeInput::transferToTerminal()
 {
-    if (m_editor == nullptr) return;
+    if (m_editor == nullptr || m_submitInProgress) return;
 
     const QTextCursor cursor = m_editor->textCursor();
     QString text = composeTransferText(cursor);
@@ -529,19 +405,15 @@ void ComposeInput::transferToTerminal()
         return;
     }
 
-    if (!cursor.hasSelection())
-    {
-        if (text.endsWith(QStringLiteral("\r\n"))) text.chop(2);
-        else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) text.chop(1);
-    }
-
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
-    if (detectCli(impl) == Cli::Claude)
-        text = QStringLiteral("\x1b[200~") + text + QStringLiteral("\x1b[201~");
-    else
-        impl->bracketText(text);
+    if (!impl->bracketPaste(text, detectCli(impl) == Cli::Claude)
+        && (text.contains(QLatin1Char('\n')) || text.contains(QLatin1Char('\r'))))
+    {
+        QToolTip::showText(m_editor->mapToGlobal(QPoint()), tr("Multiline transfer needs bracketed paste."), m_editor);
+        return;
+    }
     impl->sendText(text);
     focusTerminal();
 }
@@ -550,17 +422,15 @@ void ComposeInput::transferFromTerminal()
 {
     if (m_editor == nullptr) return;
 
-    TermWidget *term = currentTermWidget();
-    if (term == nullptr) return;
-    TermWidgetImpl *impl = term->impl();
+    TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
-    QString source = impl->selectedText(true);
+    QString source = impl->selectedTextForCopy();
 
     if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
-    if (source.isEmpty())
+    if (source.trimmed().isEmpty())
     {
-        m_editor->setFocus(Qt::OtherFocusReason);
+        if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
         return;
     }
 

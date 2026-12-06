@@ -1,6 +1,6 @@
 # NTerminal Maintainer Notes
 
-Last updated: 2026-10-20
+Last updated: 2026-12-06
 
 Audience: maintainers and contributors.
 
@@ -9,7 +9,7 @@ This file is for "why does this code work this way?" and "where do I patch it sa
 
 ## What This File Covers
 
-- Why compose mode behaves differently across Claude/Codex/Gemini/Grok.
+- Why compose mode behaves differently across Claude/Codex/Grok.
 - Why we keep resize behavior coalesced (next tick) instead of reacting on every callback.
 - Which files are safe to change for app logic vs vendored widget behavior.
 - Known edge cases so we do not reintroduce old regressions.
@@ -55,7 +55,7 @@ What users expect:
 
 What maintainers must preserve:
 - `m_submitInProgress` prevents accidental double submit races.
-- CLI detection checks both foreground PID and shell PID (`/proc/<pid>/cmdline`).
+- CLI detection uses the foreground program (the shell PID if no foreground PID is available), not words in its arguments.
 - Unknown CLI path must stay safe for normal shells.
 
 ## CLI Compatibility (Intent)
@@ -64,22 +64,19 @@ What maintainers must preserve:
 |-----|------------------------------|-------------|
 | Claude Code | Fullscreen TUI + strict prompt handling | 8 paced Ctrl+K, Ctrl+U passes over 200ms -> text -> 120ms -> `\r` |
 | Codex CLI | Explicit paste avoids burst Enter suppression; Return press/release emits twice | bracketed text -> 100ms -> single `\r` |
-| Gemini CLI | `?` primer required to preserve literal behavior | `?` -> 100ms -> text -> 200ms -> `\r` |
 | Grok Build | Terminal `Esc` should cancel turns consistently | generic submit; terminal `Esc` -> `Ctrl+C` |
-| bash/ash/zsh | Safe generic shell path | text -> 100ms -> `\r` |
+| bash/ash/zsh | Ordinary terminal input | text -> 100ms -> `\r` |
 
-If you change timings or key translation, retest all five rows.
+If you change timings or key translation, retest the affected rows.
 
-Run `sh test/codex-compose-submit.sh` after building to check a long Codex
-compose transfer in an isolated PTY (Xvfb, xdotool, xclip, Python 3 required).
-It checks paste boundaries, intact multiline content, and exactly one submit.
+Run `sh test/codex-compose-submit.sh` after building to check what the compose
+shortcuts actually send to an isolated PTY (Xvfb, xdotool, xclip, Python 3 required).
 Direct typing into Codex can still hit Codex's own paste-burst heuristic;
 this fix only covers NTerminal's compose submit, not Codex's keyboard handling.
 
 Clear behavior is part of submit:
 
 - Claude Code: eight Ctrl+K then Ctrl+U passes spaced 25ms apart. Claude batches burst input, so an unpaced sequence can leave earlier lines behind.
-- Gemini CLI: move down repeatedly, move to end, then repeat Ctrl+U + Backspace. This is empirical compatibility behavior.
 - Other CLI/shell path: repeat Ctrl+K then Ctrl+U before direct submit.
 
 ## Resize Strategy (Why It Exists)
@@ -152,8 +149,7 @@ Future root-fix direction:
 ## Known Limitations
 
 - User edge-resizing still causes one redraw after coalesced update.
-- Claude Code can clear its own scrollback (`ESC[3J`), so unlimited local history helps Codex/Gemini more than Claude.
-- Gemini `?` timing values are empirical and may need tuning on slower systems.
+- Claude Code can clear its own scrollback (`ESC[3J`), so unlimited local history does not prevent this.
 
 ## Build / Smoke Test
 
@@ -180,5 +176,4 @@ ctest --output-on-failure
 Minimum manual checks after behavior changes:
 - Claude submit works repeatedly (no dropped submits).
 - Codex submit works (no extra newline/double submit).
-- Gemini preserves literal `?` behavior.
 - Ctrl+Shift+Down transfer still works in fullscreen TUI with Shift+drag.

@@ -1,6 +1,6 @@
 # NTerminal
 
-NTerminal is a QTerminal fork that adds a compose editor for drafting multi-line input before sending it to terminal apps. It is tuned for Claude Code, Codex CLI, Gemini CLI, Grok Build, and plain shells.
+NTerminal is a QTerminal fork that adds a compose editor for drafting multi-line input before sending it to terminal apps. It is tuned for Claude Code, Codex CLI, Grok Build, and plain shells.
 
 This README is the quick operator guide. For implementation details, design rationale, and edge-case behavior, see [NTERMINAL_MAINTAINER_NOTES.md](NTERMINAL_MAINTAINER_NOTES.md).
 
@@ -48,7 +48,7 @@ Enable compose mode at launch with `NTERMINAL_COMPOSE=1`.
 - Incoming text keeps its spacing by default. Set `CleanIncomingText=true` under
   `[General]` in `~/.config/qterminal.org/qterminal.ini` to clean pasted text,
   external drops, and Ctrl+Shift+Down transfers. Cleanup rejoins long wrapped
-  prose in agent replies but keeps paragraphs and list items separate.
+  prose in marked agent replies. Mixed prose and lists or code keep their line breaks.
   Moving text within the same editor never applies cleanup.
 - Editor right-click: **Clean up spacing** applies the terminal-selection
   cleanup to highlighted text, or the whole editor if nothing is selected.
@@ -72,9 +72,9 @@ stty susp ^]
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+Enter` | Send and execute the editor selection, or the whole draft if nothing is selected (editor focus only). Unselected text stays in the editor. |
+| `Ctrl+Enter` | From the editor, replace the current terminal input with the selection (or the whole draft) and submit. Unselected text stays in the editor. |
 | `Ctrl+Numpad Enter` | Same as above |
-| `Ctrl+Shift+Up` | Insert the editor selection, or the whole draft if nothing is selected, at the terminal input cursor without submitting |
+| `Ctrl+Shift+Up` | Insert the selection (or the whole draft) at the terminal cursor without submitting. If the program cannot paste multiple lines safely, they stay in the editor. |
 | `Ctrl+Shift+Down` | Pull terminal selection into editor |
 | `F6` | Toggle compose/raw mode |
 
@@ -83,7 +83,7 @@ cancel its current turn. Other CLIs and the compose editor keep normal `Esc` beh
 
 ### Selection Note (`Ctrl+Shift+Down`)
 
-In Claude Code fullscreen TUI, use **Shift+drag** to create a terminal-level selection before `Ctrl+Shift+Down`. In Gemini CLI and plain shells, normal drag works.
+In Claude Code fullscreen TUI, use **Shift+drag** to create a terminal-level selection before `Ctrl+Shift+Down`. In plain shells, normal drag works.
 
 Grok Build also captures mouse input. Use **Shift+drag**, then `Ctrl+Shift+Down`.
 Grok's own mouse/keyboard highlight is not a terminal selection and cannot be
@@ -98,7 +98,7 @@ Choose Scrollback with Codex's `/tui` command, then exit and resume Codex.
 
 ## CLI Compatibility
 
-NTerminal has internal compatibility paths for Claude Code, Codex CLI, Gemini CLI, Grok Build, and normal shells.
+NTerminal has internal compatibility paths for Claude Code, Codex CLI, Grok Build, and normal shells.
 Users should only need the compose shortcuts above.
 
 Implementation details live in [NTERMINAL_MAINTAINER_NOTES.md](NTERMINAL_MAINTAINER_NOTES.md).
@@ -110,6 +110,8 @@ NTerminal vendors a patched [QTermWidget](https://github.com/mekineer-com/qtermw
 - Bottom-anchored scroll on shrink (prevents jump-to-top).
 - Coalesced resize scheduling in `Session::onViewSizeChange()` (next-tick update; one SIGWINCH per settled geometry change).
 - Cursor position clamping and image bounds hardening during resize transitions.
+- Text and file drops respect the terminal program's bracketed paste mode.
+- Mouse selection distinguishes the end of the text from crossing into the next line ([upstream PR #703](https://github.com/lxqt/qtermwidget/pull/703)).
 
 ## Architecture
 
@@ -123,8 +125,7 @@ NTerminal vendors a patched [QTermWidget](https://github.com/mekineer-com/qtermw
 ## Known Limitations
 
 - Window-edge resize still triggers one redraw after coalesced resize scheduling.
-- Claude Code can clear its own scrollback; unlimited local scrollback helps mainly Codex and Gemini.
-- Gemini `?` primer delays are empirical and may need tuning on slower systems.
+- Claude Code can clear its own scrollback; unlimited local scrollback does not prevent this.
 
 ## Upstream Base
 

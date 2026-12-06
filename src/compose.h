@@ -9,7 +9,6 @@ class QPlainTextEdit;
 class QWidget;
 class TabWidget;
 class TermWidgetImpl;
-class TermWidget;
 
 class ComposeInput : public QObject
 {
@@ -32,13 +31,8 @@ public:
     TermWidgetImpl *currentImpl();
 
 private:
-    enum class Cli { Claude, Gemini, Codex, Unknown };
-    TermWidget *currentTermWidget();
+    enum class Cli { Claude, Codex, Unknown };
     static Cli detectCli(TermWidgetImpl *impl);
-    static void sendCtrlKey(TermWidgetImpl *impl, int key);
-    static void sendKey(TermWidgetImpl *impl, int key);
-    void clearClaudeTerminalInput(TermWidgetImpl *impl, const std::function<void()> &afterClear);
-    void clearTerminalInput(TermWidgetImpl *impl);
     QString normalizeSelection(const QString &text) const;
     void positionComposeEditor();
     void applyCurrentTerminalOffset();

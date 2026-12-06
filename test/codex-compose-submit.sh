@@ -1,87 +1,172 @@
 #!/bin/sh
-# Isolated PTY check; needs Xvfb, xdotool, xclip, and Python 3. No live CLI/session.
+# Isolated PTYs; needs Xvfb, xdotool, xclip and Python 3. No real CLI/session.
 set -eu
 binary=$(realpath "${1:-$(dirname "$0")/../build/qterminal}")
-tmp=$(mktemp -d /tmp/nterminal-codex-submit.XXXXXX)
-xvfb=''
+tmp=$(mktemp -d /tmp/nterminal-compose.XXXXXX)
 app=''
+xvfb=''
+stop_app() {
+    if test -n "$app"; then
+        kill "$app" 2>/dev/null || :
+        wait "$app" 2>/dev/null || :
+        app=''
+    fi
+}
 cleanup() {
-    test -z "$app" || kill "$app" 2>/dev/null || true
-    test -z "$xvfb" || kill "$xvfb" 2>/dev/null || true
+    stop_app
+    test -z "$xvfb" || kill "$xvfb" 2>/dev/null || :
     rm -rf "$tmp"
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 cat > "$tmp/record.py" <<'PY'
-import os, select, sys, tty
+import os, sys, tty
 from pathlib import Path
 root = Path(sys.argv[1])
 tty.setraw(0)
-root.joinpath('ready').touch()
-data = b''
-while True:
-    if select.select([0], [], [], 3)[0]:
-        data += os.read(0, 65536)
-        root.joinpath('received').write_bytes(data)
+if 'wrapper' in sys.argv[3:]:
+    assert os.tcgetpgrp(0) == os.getppid(), 'shell wrapper must own the foreground process group'
+if sys.argv[2] == 'on':
+    os.write(1, b'\x1b[?2004h')
+if 'rows' in sys.argv[3:]:
+    os.write(1, (b'alpha beta gamma ' * 3 + b'\r\n') * 40)
+with (root / 'received').open('ab', buffering=0) as log:
+    (root / 'ready').write_text('ready')
+    while chunk := os.read(0, 65536):
+        log.write(chunk)
 PY
+ln -s "$tmp/record.py" "$tmp/codex"
+ln -s "$(command -v python3)" "$tmp/claude.exe"
+# Stay alive like the account launcher, which records the exit status after Codex exits.
+printf '%s\n' 'python3 "$1/record.py" "$@"' 'exit $?' > "$tmp/codex-multi-auth-codex"
+ln -s "$tmp/codex-multi-auth-codex" "$tmp/plain-wrapper"
+# Neither the script directory nor later literal arguments identify the CLI.
+mkdir "$tmp/apps-codex" "$tmp/home" "$tmp/runtime"
+chmod 700 "$tmp/runtime"
+ln -s "$tmp/record.py" "$tmp/apps-codex/record.py"
 Xvfb -displayfd 3 -screen 0 1024x768x24 -nolisten tcp 3> "$tmp/display" > "$tmp/xvfb.log" 2>&1 &
 xvfb=$!
 wait_file() {
     for attempt in $(seq 1 50); do
-        if test -e "$1" && { test "$1" = "$tmp/ready" || test -s "$1"; }; then
-            return 0
-        fi
+        test ! -s "$1" || return 0
         sleep 0.1
     done
-    cat "$tmp"/*.log
+    cat "$tmp"/*.log >&2
     echo "Timed out waiting for $1" >&2
     exit 1
 }
 wait_file "$tmp/display"
-export DISPLAY=":$(cat "$tmp/display")"
-XDG_CONFIG_HOME="$tmp/config" NTERMINAL_COMPOSE=1 "$binary" -e python3 "$tmp/record.py" "$tmp" > "$tmp/app.log" 2>&1 &
-app=$!
-wait_file "$tmp/ready"
-sleep 1 # Let the compose widget finish its initial layout and focus setup.
-window=$(xdotool search --pid "$app" | head -1)
-xdotool windowfocus "$window" key ctrl+shift+Down
-awk 'BEGIN {for(i=0;i<4000;i++) printf "long message line %d\n",i; printf "final text"}' > "$tmp/payload"
-xclip -selection clipboard -i "$tmp/payload"
-xdotool key ctrl+v
-sleep 0.5
-xdotool key ctrl+Return
-sleep 0.5
-python3 - "$tmp" <<'PY'
-import sys
-from pathlib import Path
-root = Path(sys.argv[1])
-expected = root.joinpath('payload').read_bytes()
-actual = root.joinpath('received').read_bytes()
-start = actual.find(b'\x1b[200~')
-assert start >= 0, 'Missing explicit paste marker'
-assert actual[start:] == b'\x1b[200~' + expected + b'\x1b[201~\r', repr(actual[-80:])
-print(f'PASS: {len(expected)} bytes, 4000 newlines retained, exactly one submit')
-PY
-
-offset=$(wc -c < "$tmp/received")
-xdotool type 'before PICK after'
-select_pick() {
-    xdotool key Home key --repeat 7 Right key --repeat 4 shift+Right
+export DISPLAY=":$(cat "$tmp/display")" HOME="$tmp/home" XDG_CONFIG_HOME="$tmp/config" XDG_RUNTIME_DIR="$tmp/runtime"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/no-bus" QT_QPA_PLATFORM=xcb
+unset SESSION_MANAGER
+start() {
+    stop_app
+    rm -f "$tmp/ready" "$tmp/received"
+    "$binary" -e "$@" > "$tmp/app.log" 2>&1 &
+    app=$!
+    wait_file "$tmp/ready"
+    sleep 0.5
+    window=$(xdotool search --onlyvisible --pid "$app" | head -1)
+    xdotool windowfocus "$window"
 }
-select_pick
-xdotool key ctrl+shift+Up ctrl+shift+Down End ctrl+shift+Up ctrl+shift+Down
-sleep 0.3
-before_submit=$(wc -c < "$tmp/received")
-select_pick
-xdotool key ctrl+Return
-sleep 0.5
-xdotool key ctrl+shift+Up
-sleep 0.3
-python3 - "$tmp/received" "$offset" "$before_submit" <<'PY'
+paste_file() {
+    xclip -selection clipboard -i "$1" 2>"$tmp/xclip.log"
+    xdotool key ctrl+v
+}
+# Compare the whole PTY stream, including every clear key and any stray Enter.
+check() {
+    sleep 0.2
+    python3 - "$tmp" "$1" <<'PY'
 from pathlib import Path
 import sys
-data = Path(sys.argv[1]).read_bytes()
-offset, before_submit = map(int, sys.argv[2:])
-assert data[offset:before_submit] == b'PICKbefore PICK after', 'transfer erased, submitted, or sent the wrong text'
-assert data[before_submit:].endswith(b'\x1b[200~PICK\x1b[201~\rbefore  after'), 'selected submit or remaining draft differed'
-print('PASS: both transfer modes insert only text; selected submit leaves the rest of the draft')
+root, case = Path(sys.argv[1]), sys.argv[2]
+clear = b'\x0b\x15' * 8
+def paste(text):
+    return b'\x1b[200~' + text + b'\x1b[201~'
+if case == 'long Codex submit':
+    want = clear + paste((root / 'payload').read_bytes()) + b'\r'
+elif case == 'compose disabled':
+    want = b'raw'
+elif case == 'Ctrl-drag':
+    copied = (root / 'primary').read_bytes()
+    assert b'alpha beta' in copied and b'\n' not in copied, repr(copied)
+    want = paste(copied)
+elif case == 'blank selection':
+    copied = (root / 'primary').read_bytes()
+    assert b'\n' in copied and not copied.strip(), repr(copied)
+    want = b'raw' + paste(b'keep')
+else:
+    cli, mode = case.split()
+    transfer = paste if cli == 'Claude' or mode == 'on' else lambda s: s
+    supported = cli == 'Claude' or mode == 'on'
+    want = transfer(b'one\ntwo\n') + transfer(b'one\n') if supported else b''
+    want += clear + (paste(b'one') if cli in ('Codex', 'Wrapper') else b'one') + b'\r'
+    want += transfer(b'two')
+got = (root / 'received').read_bytes()
+if got != want:
+    i = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+    sys.exit(f'FAIL {case} at {i}: expected {want[i:i+50]!r} ({len(want)} total), got {got[i:i+50]!r} ({len(got)} total)')
+print(f'PASS {case}: {len(got)} PTY bytes')
 PY
+}
+
+export NTERMINAL_COMPOSE=1
+for case in 'Wrapper off' 'shell off' 'Codex off' 'Claude off' 'plain off' 'plain on'; do
+    set -- $case
+    case $1 in
+        Wrapper) start /bin/sh "$tmp/codex-multi-auth-codex" "$tmp" "$2" wrapper;;
+        shell) start /bin/sh "$tmp/plain-wrapper" "$tmp" "$2" wrapper "$tmp/codex-multi-auth-codex";;
+        Codex) start python3 "$tmp/codex" "$tmp" "$2";;
+        Claude) start "$tmp/claude.exe" "$tmp/record.py" "$tmp" "$2";;
+        plain) start python3 "$tmp/apps-codex/record.py" "$tmp" "$2" claude codex;;
+    esac
+    xdotool key ctrl+shift+Down
+    if test "$1" = Codex; then
+        awk 'BEGIN {for(i=0;i<4000;i++) printf "long message line %d\n",i; printf "final text"}' > "$tmp/payload"
+        paste_file "$tmp/payload"
+        sleep 0.5
+        xdotool key ctrl+Return
+        sleep 0.5
+        check 'long Codex submit'
+        start python3 "$tmp/codex" "$tmp" "$2"
+        xdotool key ctrl+shift+Down
+    fi
+    printf 'one\ntwo\n' > "$tmp/payload"
+    paste_file "$tmp/payload"
+    xdotool key ctrl+shift+Up ctrl+shift+Down ctrl+Home shift+Down
+    xdotool key ctrl+shift+Up ctrl+shift+Down ctrl+Home shift+Down
+    # Select the remaining single line so even a mode-off child could receive it.
+    xdotool key --delay 1 ctrl+Return ctrl+Home shift+End ctrl+shift+Up
+    sleep 0.5
+    xdotool key ctrl+Home shift+End ctrl+shift+Up
+    check "$case"
+done
+
+drag_rows() {
+    xdotool mousemove --window "$window" 15 130 mousedown 1 sleep 0.1 \
+        mousemove --window "$window" 145 195 sleep 0.1 mouseup 1
+    xclip -selection primary -o > "$tmp/primary"
+}
+start python3 "$tmp/record.py" "$tmp" on rows
+xdotool keydown ctrl
+drag_rows
+xdotool keyup ctrl key ctrl+shift+Down ctrl+shift+Up
+check 'Ctrl-drag'
+
+start python3 "$tmp/record.py" "$tmp" on
+xdotool key ctrl+shift+Down type keep
+xdotool key F6
+drag_rows
+xdotool key ctrl+shift+Down type raw
+xdotool key ctrl+shift+Up
+check 'blank selection'
+
+export NTERMINAL_COMPOSE=0
+start python3 "$tmp/record.py" "$tmp" off
+# With compose active this shortcut captures subsequent typing in the editor.
+xdotool key ctrl+shift+Down
+# An ordinary terminal may encode the shortcut; compare just the typing separately.
+sleep 0.2
+: > "$tmp/received"
+xdotool type raw
+check 'compose disabled'

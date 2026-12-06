@@ -127,11 +127,7 @@ void TermWidgetImpl::propertiesChanged()
     setTrimPastedTrailingNewlines(Properties::Instance()->trimPastedTrailingNewlines);
     setTerminalSizeHint(Properties::Instance()->showTerminalSizeHint);
 
-    if (qEnvironmentVariableIsSet("NTERMINAL_COMPOSE"))
-    {
-        setHistorySize(-1);
-    }
-    else if (Properties::Instance()->historyLimited)
+    if (qEnvironmentVariableIntValue("NTERMINAL_COMPOSE") != 1 && Properties::Instance()->historyLimited)
     {
         setHistorySize(Properties::Instance()->historyLimitedTo);
     }

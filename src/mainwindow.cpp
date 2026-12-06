@@ -200,7 +200,7 @@ void MainWindow::setupComposeInput()
     toggle->setShortcut(QKeySequence(QStringLiteral("F6")));
     toggle->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     connect(toggle, &QAction::triggered, this, [this]() {
-        m_compose->setRawInputMode(!m_compose->editor()->isVisible());
+        m_compose->setRawInputMode(m_compose->editor()->isVisible());
     });
     addAction(toggle);
 
