@@ -108,8 +108,8 @@ Implementation details live in [NTERMINAL_MAINTAINER_NOTES.md](NTERMINAL_MAINTAI
 NTerminal uses [our QTermWidget fork](https://github.com/mekineer-com/qtermwidget).
 
 - **Resize:** shrinking the window keeps the scroll position ([#638](https://github.com/lxqt/qtermwidget/pull/638)). The fork also batches resize notifications and keeps the cursor inside the resized screen.
-- **Paste:** dropped text and file paths respect bracketed paste, including when the text contains a zero byte ([#704](https://github.com/lxqt/qtermwidget/pull/704)). The compose editor uses the widget's paste handling too.
-- **Selection:** dragging past text and crossing a line break have different endings ([#703](https://github.com/lxqt/qtermwidget/pull/703)); selecting empty scrollback columns no longer copies the preceding letter ([#705](https://github.com/lxqt/qtermwidget/pull/705)). Locally, a drag can also start just past a full row, reversing an auto-scroll drag keeps its starting point, and transferring a selection uses the same line breaks as Copy.
+- **Paste:** dropped text and file paths respect bracketed paste, including when the text contains a zero byte ([#704](https://github.com/lxqt/qtermwidget/pull/704)). Transfers from the editor to the terminal use the same paste markers.
+- **Selection:** dragging past text and crossing a line break have different endings ([#703](https://github.com/lxqt/qtermwidget/pull/703)); selecting empty scrollback columns no longer copies the preceding letter ([#705](https://github.com/lxqt/qtermwidget/pull/705)). Locally, a drag can also start just past a full row, reversing an auto-scroll drag keeps its starting point, and transferring a selection starts with the same text as Copy before any optional cleanup.
 
 ## Architecture
 
