@@ -1,5 +1,5 @@
 #!/bin/sh
-# Isolated PTYs; needs Xvfb, xdotool, xclip and Python 3. No real CLI/session.
+# Isolated PTYs; needs Xvfb, xdotool, xclip, Python 3 and util-linux unshare.
 set -eu
 binary=$(realpath "${1:-$(dirname "$0")/../build/qterminal}")
 tmp=$(mktemp -d /tmp/nterminal-compose.XXXXXX)
@@ -97,8 +97,8 @@ elif case == 'blank selection':
     want = b'raw' + paste(b'keep')
 else:
     cli, mode = case.split()
-    transfer = paste if cli == 'Claude' or mode == 'on' else lambda s: s
-    supported = cli == 'Claude' or mode == 'on'
+    supported = cli in ('Claude', 'Sandbox') or mode == 'on'
+    transfer = paste if supported else lambda s: s
     want = transfer(b'one\ntwo\n') + transfer(b'one\n') if supported else b'one'
     want += clear + (paste(b'one') if cli in ('Codex', 'Wrapper') else b'one') + b'\r'
     want += transfer(b'two')
@@ -111,7 +111,8 @@ PY
 }
 
 export NTERMINAL_COMPOSE=1
-for case in 'Wrapper off' 'shell off' 'Codex off' 'Claude off' 'plain off' 'plain on'; do
+for case in 'Wrapper off' 'shell off' 'Codex off' 'Claude off' 'plain off' 'plain on' \
+    'unshare off' 'Sandbox off'; do
     set -- $case
     case $1 in
         Wrapper) start /bin/sh "$tmp/codex-multi-auth-codex" "$tmp" "$2" wrapper;;
@@ -119,6 +120,8 @@ for case in 'Wrapper off' 'shell off' 'Codex off' 'Claude off' 'plain off' 'plai
         Codex) start python3 "$tmp/codex" "$tmp" "$2";;
         Claude) start "$tmp/claude.exe" "$tmp/record.py" "$tmp" "$2";;
         plain) start python3 "$tmp/apps-codex/record.py" "$tmp" "$2" claude codex;;
+        unshare) start unshare --fork --kill-child=SIGTERM -- python3 "$tmp/record.py" "$tmp" "$2" "$tmp/claude.exe";;
+        Sandbox) start unshare --fork --kill-child=SIGTERM -- "$tmp/claude.exe" "$tmp/record.py" "$tmp" "$2";;
     esac
     xdotool key ctrl+shift+Down
     if test "$1" = Codex; then

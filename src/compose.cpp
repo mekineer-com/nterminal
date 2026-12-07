@@ -257,12 +257,26 @@ void ComposeInput::setRawInputMode(bool raw)
 ComposeInput::Cli ComposeInput::detectCli(TermWidgetImpl *impl)
 {
     const int foreground = impl->getForegroundProcessId();
-    const QString proc = QStringLiteral("/proc/%1/").arg(foreground > 0 ? foreground : impl->getShellPID());
-    QFile file(proc + QStringLiteral("cmdline"));
-    if (!file.open(QIODevice::ReadOnly)) return Cli::Unknown;
-
-    const auto args = file.readAll().split('\0');
+    const int pid = foreground > 0 ? foreground : impl->getShellPID();
+    const auto procPath = [](int pid) { return QStringLiteral("/proc/%1/").arg(pid); };
+    const auto commandLine = [](const QString &proc) {
+        QFile file(proc + QStringLiteral("cmdline"));
+        return file.open(QIODevice::ReadOnly) ? file.readAll().split('\0') : QList<QByteArray>{};
+    };
     const auto basename = [](const QByteArray &path) { return path.mid(path.lastIndexOf('/') + 1); };
+    QString proc = procPath(pid);
+    auto args = commandLine(proc);
+    if (basename(args.value(0)) == "unshare")
+    {
+        // unshare --fork stays in the foreground; its sole child runs the program.
+        QFile children(proc + QStringLiteral("task/%1/children").arg(pid));
+        if (!children.open(QIODevice::ReadOnly)) return Cli::Unknown;
+        const int child = children.readAll().trimmed().toInt();
+        if (child <= 0) return Cli::Unknown;
+        proc = procPath(child);
+        args = commandLine(proc);
+    }
+    if (args.isEmpty()) return Cli::Unknown;
     QByteArray name = basename(args.value(0));
     // The account launcher waits for Codex and remains the foreground group leader.
     if (name == "sh" && basename(args.value(1)) == "codex-multi-auth-codex") return Cli::Codex;

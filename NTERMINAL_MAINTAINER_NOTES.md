@@ -70,7 +70,7 @@ What maintainers must preserve:
 If you change timings or key translation, retest the affected rows.
 
 Run `sh test/codex-compose-submit.sh` after building to check what the compose
-shortcuts actually send to an isolated PTY (Xvfb, xdotool, xclip, Python 3 required).
+shortcuts actually send to an isolated PTY (Xvfb, xdotool, xclip, Python 3 and util-linux unshare required).
 Direct typing into Codex can still hit Codex's own paste-burst heuristic;
 this fix only covers NTerminal's compose submit, not Codex's keyboard handling.
 
