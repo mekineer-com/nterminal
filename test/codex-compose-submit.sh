@@ -99,7 +99,7 @@ else:
     cli, mode = case.split()
     transfer = paste if cli == 'Claude' or mode == 'on' else lambda s: s
     supported = cli == 'Claude' or mode == 'on'
-    want = transfer(b'one\ntwo\n') + transfer(b'one\n') if supported else b''
+    want = transfer(b'one\ntwo\n') + transfer(b'one\n') if supported else b'one'
     want += clear + (paste(b'one') if cli in ('Codex', 'Wrapper') else b'one') + b'\r'
     want += transfer(b'two')
 got = (root / 'received').read_bytes()

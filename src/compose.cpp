@@ -408,11 +408,15 @@ void ComposeInput::transferToTerminal()
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
-    if (!impl->bracketPaste(text, detectCli(impl) == Cli::Claude)
-        && (text.contains(QLatin1Char('\n')) || text.contains(QLatin1Char('\r'))))
+    if (!impl->bracketPaste(text, detectCli(impl) == Cli::Claude))
     {
-        QToolTip::showText(m_editor->mapToGlobal(QPoint()), tr("Multiline transfer needs bracketed paste."), m_editor);
-        return;
+        // A whole-line selection includes its final newline; don't send it as Enter.
+        if (text.endsWith(QLatin1Char('\n'))) text.chop(1);
+        if (text.contains(QLatin1Char('\n')) || text.contains(QLatin1Char('\r')))
+        {
+            QToolTip::showText(m_editor->mapToGlobal(QPoint()), tr("Multiline transfer needs bracketed paste."), m_editor);
+            return;
+        }
     }
     impl->sendText(text);
     focusTerminal();
