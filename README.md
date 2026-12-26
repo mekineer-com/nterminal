@@ -81,20 +81,10 @@ stty susp ^]
 When Grok Build has terminal focus, `Esc` sends the `Ctrl+C` event Grok uses to
 cancel its current turn. Other CLIs and the compose editor keep normal `Esc` behavior.
 
-### Selection Note (`Ctrl+Shift+Down`)
+### Selecting and dragging text
 
-In Claude Code fullscreen TUI, use **Shift+drag** to create a terminal-level selection before `Ctrl+Shift+Down`. In plain shells, normal drag works.
-
-Grok Build also captures mouse input. Use **Shift+drag**, then `Ctrl+Shift+Down`.
-Grok's own mouse/keyboard highlight is not a terminal selection and cannot be
-read by this shortcut. Fullscreen alone does not determine selection ownership.
-
-For Codex CLI, **Scrollback** mode supports NTerminal's normal selection and
-drag-to-editor workflows. Codex's newer **Fullscreen** mode owns mouse selection:
-**Shift+drag** creates a terminal-level selection for `Ctrl+Shift+Down`, but
-dragging selected text into the compose editor remains unresolved (tested with
-Codex 0.159.3). Disabling Codex auto-copy does not restore terminal-owned selection.
-Choose Scrollback with Codex's `/tui` command, then exit and resume Codex.
+Drag normally in a shell or Codex Scrollback; in fullscreen Claude Code, fullscreen Codex or Grok Build, hold **Shift** while highlighting so NTerminal selects the text instead of the program.
+Release **Shift**, then drag the highlighted text into the editor or another terminal, or press `Ctrl+Shift+Down` to insert it in the editor.
 
 ## CLI Compatibility
 

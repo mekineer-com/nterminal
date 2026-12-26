@@ -28,6 +28,8 @@ if 'wrapper' in sys.argv[3:]:
     assert os.tcgetpgrp(0) == os.getppid(), 'shell wrapper must own the foreground process group'
 if sys.argv[2] == 'on':
     os.write(1, b'\x1b[?2004h')
+if 'mouse' in sys.argv[3:]:
+    os.write(1, b'\x1b[?1049h\x1b[?1002h\x1b[?1006h')
 if 'rows' in sys.argv[3:]:
     os.write(1, (b'alpha beta gamma ' * 3 + b'\r\n') * 40)
 with (root / 'received').open('ab', buffering=0) as log:
@@ -87,7 +89,7 @@ if case == 'long Codex submit':
     want = clear + paste((root / 'payload').read_bytes()) + b'\r'
 elif case == 'compose disabled':
     want = b'raw'
-elif case == 'Ctrl-drag':
+elif case in ('Ctrl-drag', 'fullscreen drag'):
     copied = (root / 'primary').read_bytes()
     assert b'alpha beta' in copied and b'\n' not in copied, repr(copied)
     want = paste(copied)
@@ -155,6 +157,20 @@ xdotool keydown ctrl
 drag_rows
 xdotool keyup ctrl key ctrl+shift+Down ctrl+shift+Up
 check 'Ctrl-drag'
+
+# Shift selects terminal text. Dragging it to the editor should need no modifier.
+start python3 "$tmp/record.py" "$tmp" on mouse rows
+xdotool keydown shift mousemove --window "$window" 15 130 mousedown 1 sleep 0.1 \
+    mousemove --window "$window" 280 130 sleep 0.1 mouseup 1 keyup shift
+xclip -selection primary -o > "$tmp/primary"
+echo unrelated | xclip -selection primary -i 2>"$tmp/xclip.log"
+height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
+xdotool mousemove --window "$window" 75 130 mousedown 1 sleep 0.1 \
+    mousemove --window "$window" 110 130 sleep 0.1 \
+    mousemove --window "$window" 120 "$((height-15))" sleep 0.1 \
+    mousemove --window "$window" 135 "$((height-15))" sleep 0.1 mouseup 1
+xdotool key ctrl+shift+Up
+check 'fullscreen drag'
 
 start python3 "$tmp/record.py" "$tmp" on
 xdotool key ctrl+shift+Down type keep
