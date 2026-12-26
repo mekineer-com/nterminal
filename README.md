@@ -27,6 +27,8 @@ git submodule update --init
 
 Build:
 
+On Linux, install the XCB and XCB RES development files (`libxcb-dev` on Alpine). NTerminal uses X11 to check that a clipboard update came from the Codex window you selected text in.
+
 Qt 6.10.3 needs the [native-drag lifecycle patch](test/qt6-native-drag.patch)
 to prevent a completed editor drag from starting again on a later click.
 See [runtime and build notes](test/native-qt-drag.md) before building against
@@ -83,8 +85,17 @@ cancel its current turn. Other CLIs and the compose editor keep normal `Esc` beh
 
 ### Selecting and dragging text
 
-Drag normally in a shell or Codex Scrollback; in fullscreen Claude Code, fullscreen Codex or Grok Build, hold **Shift** while highlighting so NTerminal selects the text instead of the program.
-Release **Shift**, then drag the highlighted text into the editor or another terminal, or press `Ctrl+Shift+Down` to insert it in the editor.
+When Claude Code or Codex is running in fullscreen mode, drag to highlight text.
+Then drag the highlight into another terminal, press `Ctrl+Shift+Down` to insert
+it in the editor, or use **Copy Selection** to copy it. All three ask the app
+to copy the original text to the clipboard, without extra line breaks or quote bars.
+
+To select the text as displayed, hold **Shift** while highlighting and release
+it before dragging. Grok Build requires this method. In a shell or Codex
+Scrollback, drag normally.
+
+To turn this feature off, uncheck **Preferences > Behavior > Copy and drag
+selections from Claude Code and Codex**.
 
 ## CLI Compatibility
 

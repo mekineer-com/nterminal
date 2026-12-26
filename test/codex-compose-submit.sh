@@ -37,6 +37,8 @@ with (root / 'received').open('ab', buffering=0) as log:
     while chunk := os.read(0, 65536):
         log.write(chunk)
         if 'blue' in sys.argv[3:] and b'\x1b[99;6u' in chunk:
+            while (root / 'delay').exists():
+                time.sleep(.01)
             payload = base64.b64encode((root / 'quote').read_bytes())
             os.write(1, b'\x1b]52;c;' + payload[:100])
             time.sleep(.02)
@@ -99,6 +101,11 @@ elif case == 'app selection':
     reports, sep, tail = got.partition(b'\x1b[99;6u')
     assert reports.startswith(b'\x1b[<0;') and reports.endswith(b'm'), reports
     assert sep and tail == paste((root / 'quote').read_bytes()), repr(tail)
+    print('PASS', case)
+    sys.exit()
+elif case == 'no reply':
+    got = (root / 'received').read_bytes()
+    assert got.endswith(b'\x1b[99;6u'), repr(got)
     print('PASS', case)
     sys.exit()
 elif case in ('Ctrl-drag', 'fullscreen drag'):
@@ -184,12 +191,27 @@ xdotool mousemove --window "$window" 75 130 mousedown 1 sleep 0.1 \
 xdotool key ctrl+shift+Up
 check 'fullscreen drag'
 
+stop_app
+printf '[Shortcuts]\nCopy%%20Selection=Ctrl+C\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
+highlight() {
+    xdotool mousemove --window "$window" 15 "$1" mousedown 1 sleep 0.06 \
+        mousemove --window "$window" 245 "$(($1+60))" sleep 0.06 mouseup 1
+}
 # The first drag belongs to the app. The second asks it for clean text.
 awk 'BEGIN {for (i=0; i<30; i++) printf "unwrapped quote "}' > "$tmp/quote"
-for action in drag transfer; do
+for action in drag transfer copy; do
     start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
-    xdotool mousemove --window "$window" 15 130 mousedown 1 sleep 0.1 \
-        mousemove --window "$window" 245 190 sleep 0.1 mouseup 1 sleep 0.3
+    # Starting an app selection outside a previous Shift selection must replace it.
+    xdotool keydown shift mousemove --window "$window" 16 99 mousedown 1 sleep 0.1 \
+        mousemove --window "$window" 160 99 sleep 0.1 mouseup 1 keyup shift
+    highlight 130
+    sleep .3
+    if test "$action" = copy; then
+        xdotool key ctrl+c sleep .2
+        xclip -selection clipboard -o > "$tmp/copied"
+        cmp "$tmp/quote" "$tmp/copied"
+        continue
+    fi
     if test "$action" = drag; then
         xdotool mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
             mousemove --window "$window" 120 155 sleep 0.2 \
@@ -201,6 +223,28 @@ for action in drag transfer; do
     xdotool sleep 0.2 key ctrl+shift+Up
     check 'app selection'
 done
+
+# A late reply to Copy must not be inserted by a newer transfer.
+touch "$tmp/delay"
+highlight 230
+xdotool key ctrl+c
+highlight 130
+xdotool key ctrl+shift+Down
+rm "$tmp/delay"
+xdotool sleep .2 key ctrl+shift+Up sleep .2
+if grep -q 'unwrapped quote' "$tmp/received"; then
+    echo 'FAIL: delayed Copy inserted the old selection' >&2
+    exit 1
+fi
+echo 'PASS app copy and overlapping requests'
+
+# If the app has no selection, it never responds. Don't leak a release
+# to an app that didn't receive the second press.
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows
+highlight 130
+xdotool sleep 0.3 mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
+    mousemove --window "$window" 120 155 sleep 1 mouseup 1
+check 'no reply'
 
 start python3 "$tmp/record.py" "$tmp" on
 xdotool key ctrl+shift+Down type keep

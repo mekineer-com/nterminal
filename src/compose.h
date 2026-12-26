@@ -33,7 +33,7 @@ public:
     static Cli detectCli(TermWidgetImpl *impl);
 
 private:
-    void insertSelection(const QString &source);
+    void insertSelection(QString source);
     QString normalizeSelection(const QString &text) const;
     void positionComposeEditor();
     void applyCurrentTerminalOffset();

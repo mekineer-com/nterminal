@@ -443,7 +443,7 @@ void ComposeInput::transferFromTerminal()
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
-    QString source = impl->selectedTextForCopy();
+    const QString source = impl->selectedTextForCopy();
     if (source.isEmpty())
     {
         if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
@@ -457,12 +457,12 @@ void ComposeInput::transferFromTerminal()
         });
         return;
     }
-    if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
     insertSelection(source);
 }
 
-void ComposeInput::insertSelection(const QString &source)
+void ComposeInput::insertSelection(QString source)
 {
+    if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
     if (source.trimmed().isEmpty())
     {
         if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
