@@ -20,7 +20,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 cat > "$tmp/record.py" <<'PY'
-import os, sys, tty
+import base64, os, sys, time, tty
 from pathlib import Path
 root = Path(sys.argv[1])
 tty.setraw(0)
@@ -36,6 +36,11 @@ with (root / 'received').open('ab', buffering=0) as log:
     (root / 'ready').write_text('ready')
     while chunk := os.read(0, 65536):
         log.write(chunk)
+        if 'blue' in sys.argv[3:] and b'\x1b[99;6u' in chunk:
+            payload = base64.b64encode((root / 'quote').read_bytes())
+            os.write(1, b'\x1b]52;c;' + payload[:100])
+            time.sleep(.02)
+            os.write(1, payload[100:] + b'\x07')
 PY
 ln -s "$tmp/record.py" "$tmp/codex"
 ln -s "$(command -v python3)" "$tmp/claude.exe"
@@ -89,6 +94,13 @@ if case == 'long Codex submit':
     want = clear + paste((root / 'payload').read_bytes()) + b'\r'
 elif case == 'compose disabled':
     want = b'raw'
+elif case == 'app selection':
+    got = (root / 'received').read_bytes()
+    reports, sep, tail = got.partition(b'\x1b[99;6u')
+    assert reports.startswith(b'\x1b[<0;') and reports.endswith(b'm'), reports
+    assert sep and tail == paste((root / 'quote').read_bytes()), repr(tail)
+    print('PASS', case)
+    sys.exit()
 elif case in ('Ctrl-drag', 'fullscreen drag'):
     copied = (root / 'primary').read_bytes()
     assert b'alpha beta' in copied and b'\n' not in copied, repr(copied)
@@ -171,6 +183,24 @@ xdotool mousemove --window "$window" 75 130 mousedown 1 sleep 0.1 \
     mousemove --window "$window" 135 "$((height-15))" sleep 0.1 mouseup 1
 xdotool key ctrl+shift+Up
 check 'fullscreen drag'
+
+# The first drag belongs to the app. The second asks it for clean text.
+awk 'BEGIN {for (i=0; i<30; i++) printf "unwrapped quote "}' > "$tmp/quote"
+for action in drag transfer; do
+    start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
+    xdotool mousemove --window "$window" 15 130 mousedown 1 sleep 0.1 \
+        mousemove --window "$window" 245 190 sleep 0.1 mouseup 1 sleep 0.3
+    if test "$action" = drag; then
+        xdotool mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
+            mousemove --window "$window" 120 155 sleep 0.2 \
+            mousemove --window "$window" 130 "$((height-15))" sleep 0.1 \
+            mousemove --window "$window" 155 "$((height-15))" sleep 0.1 mouseup 1
+    else
+        xdotool key ctrl+shift+Down
+    fi
+    xdotool sleep 0.2 key ctrl+shift+Up
+    check 'app selection'
+done
 
 start python3 "$tmp/record.py" "$tmp" on
 xdotool key ctrl+shift+Down type keep

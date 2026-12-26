@@ -22,6 +22,7 @@
 #include <QApplication>
 #include <QtCore>
 #include <QFont>
+#include <QKeySequence>
 #include <QFileSystemWatcher>
 #include <QString>
 
@@ -131,6 +132,7 @@ class Properties
 
         bool confirmMultilinePaste;
         bool trimPastedTrailingNewlines;
+        bool appSelection;
         QString wordCharacters;
 
         bool windowMaximized;

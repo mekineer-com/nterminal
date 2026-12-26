@@ -22,6 +22,7 @@
 #include <qtermwidget.h>
 
 #include "terminalconfig.h"
+#include "appselection.h"
 
 #include <QAction>
 #include "dbusaddressable.h"
@@ -42,6 +43,7 @@ class TermWidgetImpl : public QTermWidget
         TermWidgetImpl(TerminalConfig &cfg, QWidget * parent=nullptr);
         virtual ~TermWidgetImpl();
         void propertiesChanged();
+        AppSelection appSelection{this};
 
         bool hasCommand() const {
             return m_hasCommand;

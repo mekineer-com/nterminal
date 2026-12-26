@@ -79,6 +79,7 @@ set(EXE_NAME qterminal)
 set(QTERM_SRC
     src/main.cpp
     src/compose.cpp
+    src/appselection.cpp
     src/mainwindow.cpp
     src/updatecheck.cpp
     src/tabbar.cpp
@@ -238,6 +239,11 @@ endif()
 
 if(X11_FOUND)
     target_link_libraries(${EXE_NAME} ${X11_X11_LIB})
+    pkg_check_modules(XCB_RES IMPORTED_TARGET xcb xcb-res)
+    if(XCB_RES_FOUND)
+        target_link_libraries(${EXE_NAME} PkgConfig::XCB_RES)
+        target_compile_definitions(${EXE_NAME} PRIVATE HAVE_XCB_RES)
+    endif()
 endif()
 
 if(LIBCANBERRA_FOUND)

@@ -29,10 +29,11 @@ public:
     void onHostLayoutChanged();
 
     TermWidgetImpl *currentImpl();
-
-private:
     enum class Cli { Claude, Codex, Unknown };
     static Cli detectCli(TermWidgetImpl *impl);
+
+private:
+    void insertSelection(const QString &source);
     QString normalizeSelection(const QString &text) const;
     void positionComposeEditor();
     void applyCurrentTerminalOffset();

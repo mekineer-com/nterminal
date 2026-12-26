@@ -305,6 +305,7 @@ PropertiesDialog::PropertiesDialog(QWidget *parent)
     useFontBoxDrawingCharsCheckBox->setChecked(Properties::Instance()->useFontBoxDrawingChars);
 
     trimPastedTrailingNewlinesCheckBox->setChecked(Properties::Instance()->trimPastedTrailingNewlines);
+    appSelectionCheckBox->setChecked(Properties::Instance()->appSelection);
     confirmMultilinePasteCheckBox->setChecked(Properties::Instance()->confirmMultilinePaste);
 
     // save the size on canceling too (it's saved on accepting by apply())
@@ -416,6 +417,7 @@ void PropertiesDialog::apply()
     Properties::Instance()->useFontBoxDrawingChars = useFontBoxDrawingCharsCheckBox->isChecked();
 
     Properties::Instance()->trimPastedTrailingNewlines = trimPastedTrailingNewlinesCheckBox->isChecked();
+    Properties::Instance()->appSelection = appSelectionCheckBox->isChecked();
     Properties::Instance()->confirmMultilinePaste = confirmMultilinePasteCheckBox->isChecked();
     Properties::Instance()->wordCharacters = wordCharactersLineEdit->text();
 

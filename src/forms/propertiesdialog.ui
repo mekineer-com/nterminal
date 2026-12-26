@@ -889,6 +889,16 @@
                 </property>
                </widget>
               </item>
+              <item row="14" column="0" colspan="2">
+               <widget class="QCheckBox" name="appSelectionCheckBox">
+                <property name="text">
+                 <string>Copy and drag selections from Claude Code and Codex</string>
+                </property>
+                <property name="toolTip">
+                 <string>Use the app's text instead of the displayed line breaks and quote bars. Dragging or sending it to the editor also copies it to the clipboard.</string>
+                </property>
+               </widget>
+              </item>
              </layout>
             </widget>
            </item>

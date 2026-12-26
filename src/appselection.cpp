@@ -1,0 +1,207 @@
+#include "appselection.h"
+#include "compose.h"
+#include "properties.h"
+#include "termwidget.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QDrag>
+#include <QFileInfo>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <utility>
+
+#if defined(HAVE_XCB_RES) && QT_CONFIG(xcb)
+#include <xcb/res.h>
+#include <unistd.h>
+
+// Local Codex writes the X11 clipboard instead of sending OSC 52. A different
+// window can copy while we wait, so a clipboard notification alone isn't enough.
+static int clipboardOwner()
+{
+    auto *x11 = qApp->nativeInterface<QNativeInterface::QX11Application>();
+    if (!x11) return 0;
+    auto *c = x11->connection();
+    auto *atom = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, 9, "CLIPBOARD"), nullptr);
+    if (!atom) return 0;
+    auto *owner = xcb_get_selection_owner_reply(c, xcb_get_selection_owner(c, atom->atom), nullptr);
+    free(atom);
+    if (!owner) return 0;
+    xcb_res_client_id_spec_t spec{owner->owner, XCB_RES_CLIENT_ID_MASK_LOCAL_CLIENT_PID};
+    free(owner);
+    if (!spec.client) return 0;
+    auto *reply = xcb_res_query_client_ids_reply(c, xcb_res_query_client_ids(c, 1, &spec), nullptr);
+    if (!reply) return 0;
+    auto it = xcb_res_query_client_ids_ids_iterator(reply);
+    const int pid = it.rem && xcb_res_client_id_value_value_length(it.data)
+        ? *xcb_res_client_id_value_value(it.data) : 0;
+    free(reply);
+    return pid;
+}
+#endif
+
+AppSelection::AppSelection(TermWidgetImpl *terminal) : term(terminal)
+{
+    term->focusProxy()->installEventFilter(this);
+    timeout.setSingleShot(true);
+    connect(&timeout, &QTimer::timeout, this, &AppSelection::cancel);
+    connect(term, &QTermWidget::receivedData, this, &AppSelection::receiveOutput);
+}
+
+void AppSelection::cancel()
+{
+    first = last = -1;
+    pickingUp = false;
+    timeout.stop();
+    disconnect(clipboardChange);
+    output.clear();
+    pending = {};
+}
+
+bool AppSelection::eventFilter(QObject *view, QEvent *event)
+{
+    switch (event->type())
+    {
+    case QEvent::KeyPress:
+        if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Control
+            || static_cast<QKeyEvent *>(event)->key() == Qt::Key_Shift)
+            return false;
+        [[fallthrough]];
+    case QEvent::Wheel:
+    case QEvent::Resize:
+    case QEvent::Hide:
+    case QEvent::MouseButtonDblClick:
+        cancel();
+        return false;
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseMove:
+        break;
+    default:
+        return false;
+    }
+
+    auto *mouse = static_cast<QMouseEvent *>(event);
+    if (event->type() == QEvent::MouseButtonPress)
+    {
+        const int cell = term->reportedMouseCell(mouse->position());
+        if (cell < 0 || mouse->button() != Qt::LeftButton || mouse->modifiers() != Qt::NoModifier
+            || !Properties::Instance()->appSelection || !term->selectedTextForCopy().isEmpty())
+        {
+            cancel();
+            return false;
+        }
+
+        press = mouse->position();
+        const int pid = term->getForegroundProcessId();
+        if (last >= 0 && pid == foreground && cell >= qMin(first, last) && cell <= qMax(first, last))
+        {
+            pickingUp = true;
+            return true;
+        }
+        cancel();
+        if (pid > 0 && ComposeInput::detectCli(term) != ComposeInput::Cli::Unknown)
+        {
+            foreground = pid;
+            first = cell;
+        }
+        return false;
+    }
+
+    if (pickingUp)
+    {
+        if (event->type() == QEvent::MouseButtonRelease)
+        {
+            // A click without a drag still belongs to the app.
+            const bool click = last >= 0;
+            cancel();
+            if (!click) return true;
+            QMouseEvent down(QEvent::MouseButtonPress, press, mouse->globalPosition(),
+                             Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            QApplication::sendEvent(view, &down);
+            return false;
+        }
+        if (last >= 0 && (mouse->position() - press).manhattanLength() >= QApplication::startDragDistance())
+            copy([this](const QString &text) { drag(text); });
+        return true;
+    }
+    if (first >= 0 && mouse->button() == Qt::LeftButton && event->type() == QEvent::MouseButtonRelease)
+    {
+        last = term->reportedMouseCell(mouse->position());
+        if (first == last || last < 0) cancel();
+    }
+    return false;
+}
+
+bool AppSelection::copy(std::function<void(const QString &)> receive)
+{
+    if (last < 0 || !Properties::Instance()->appSelection || foreground != term->getForegroundProcessId()
+        || term->reportedMouseCell(press) < 0 || !term->selectedTextForCopy().isEmpty())
+        return false;
+
+    first = last = -1;
+    if (receive)
+    {
+        pending = std::move(receive);
+        timeout.start(750);
+#if defined(HAVE_XCB_RES) && QT_CONFIG(xcb)
+        if (ComposeInput::detectCli(term) == ComposeInput::Cli::Codex)
+        {
+            clipboardChange = connect(qApp->clipboard(), &QClipboard::dataChanged, this, [this] {
+                const int owner = clipboardOwner();
+                // The account launcher, not Codex, can lead the foreground group.
+                if (owner <= 0 || getpgid(owner) != foreground) return;
+                if (owner != foreground && !QFileInfo(QStringLiteral("/proc/%1/exe").arg(owner))
+                        .symLinkTarget().endsWith(QStringLiteral("/codex"))) return;
+                const QString text = qApp->clipboard()->text();
+                if (pending && owner == clipboardOwner()) deliver(text);
+            });
+        }
+#endif
+    }
+    // Ask the app for Copy, never Ctrl+C (which can interrupt a running turn).
+    term->sendText(QStringLiteral("\033[99;6u"));
+    return true;
+}
+
+void AppSelection::receiveOutput(const QString &data)
+{
+    if (!pending) return;
+    // OSC 52 may span PTY reads. Ignore unrelated output and incomplete frames.
+    const QString prefix = QStringLiteral("\033]52;c;");
+    output += data;
+    const auto start = output.indexOf(prefix);
+    if (start < 0)
+    {
+        output = output.right(prefix.size() - 1);
+        return;
+    }
+    const auto body = start + prefix.size();
+    const auto end = output.indexOf(QLatin1Char('\a'), body);
+    if (end < 0) return;
+    const auto text = QByteArray::fromBase64(output.mid(body, end - body).toLatin1(),
+                                             QByteArray::AbortOnBase64DecodingErrors);
+    deliver(QString::fromUtf8(text));
+}
+
+void AppSelection::deliver(const QString &text)
+{
+    auto receive = std::move(pending);
+    cancel();
+    if (!text.isEmpty() && term->getForegroundProcessId() == foreground)
+        receive(text);
+}
+
+void AppSelection::drag(const QString &text)
+{
+    // Start Qt's nested drag loop after returning from the PTY read.
+    QTimer::singleShot(0, this, [this, text] {
+        if (!(QApplication::mouseButtons() & Qt::LeftButton)) return;
+        auto *transfer = new QDrag(term);
+        auto *data = new QMimeData;
+        data->setText(text);
+        transfer->setMimeData(data);
+        transfer->exec(Qt::CopyAction);
+    });
+}

@@ -444,8 +444,25 @@ void ComposeInput::transferFromTerminal()
     if (impl == nullptr) return;
 
     QString source = impl->selectedTextForCopy();
-
+    if (source.isEmpty())
+    {
+        if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
+        const QTextCursor cursor = m_editor->textCursor();
+        const int revision = m_editor->document()->revision();
+        impl->appSelection.copy([self = QPointer<ComposeInput>(this), impl, cursor, revision](const QString &text) {
+            if (!self || self->currentImpl() != impl || self->m_editor->document()->revision() != revision
+                || self->m_editor->textCursor() != cursor || self->m_editor->textCursor().anchor() != cursor.anchor())
+                return;
+            self->insertSelection(text);
+        });
+        return;
+    }
     if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
+    insertSelection(source);
+}
+
+void ComposeInput::insertSelection(const QString &source)
+{
     if (source.trimmed().isEmpty())
     {
         if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
