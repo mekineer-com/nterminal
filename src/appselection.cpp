@@ -60,12 +60,15 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
 {
     switch (event->type())
     {
+    case QEvent::Wheel:
+        // The app can still copy its selection, but its old cells are no longer drag targets.
+        first = -1;
+        return false;
     case QEvent::KeyPress:
         if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Control
             || static_cast<QKeyEvent *>(event)->key() == Qt::Key_Shift)
             return false;
         [[fallthrough]];
-    case QEvent::Wheel:
     case QEvent::Resize:
     case QEvent::Hide:
     case QEvent::MouseButtonDblClick:
@@ -80,6 +83,9 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
     }
 
     auto *mouse = static_cast<QMouseEvent *>(event);
+    // Qt opens our context menu. Forwarding the same click can make Codex
+    // copy and clear its selection before the user chooses Copy Selection.
+    if (mouse->button() == Qt::RightButton && last >= 0) return true;
     if (event->type() == QEvent::MouseButtonPress)
     {
         pickingUp = false;
@@ -93,7 +99,8 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
 
         press = mouse->position();
         const int pid = term->getForegroundProcessId();
-        if (last >= 0 && pid == foreground && cell >= qMin(first, last) && cell <= qMax(first, last))
+        if (first >= 0 && last >= 0 && pid == foreground
+            && cell >= qMin(first, last) && cell <= qMax(first, last))
         {
             pickingUp = true;
             return true;
@@ -141,10 +148,12 @@ bool AppSelection::copy(std::function<void(const QString &)> receive)
         || term->reportedMouseCell(press) < 0 || !term->selectedTextForCopy().isEmpty())
         return false;
 
+    const auto cli = ComposeInput::detectCli(term);
+    if (cli == ComposeInput::Cli::Unknown) return false;
     first = last = -1;
     timeout.start(750);
 #if defined(HAVE_XCB_RES) && QT_CONFIG(xcb)
-    if (ComposeInput::detectCli(term) == ComposeInput::Cli::Codex)
+    if (cli == ComposeInput::Cli::Codex)
     {
         clipboardChange = connect(qApp->clipboard(), &QClipboard::dataChanged, this,
                                   [this, needText = bool(receive), group = foreground] {
@@ -160,8 +169,9 @@ bool AppSelection::copy(std::function<void(const QString &)> receive)
     }
 #endif
     pending = receive ? std::move(receive) : [](const QString &text) { qApp->clipboard()->setText(text); };
-    // Ask the app for Copy, never Ctrl+C (which can interrupt a running turn).
-    term->sendText(QStringLiteral("\033[99;6u"));
+    // Codex treats Ctrl+Shift+C as Quit if the highlight is gone. Use Ctrl+Insert.
+    term->sendText(cli == ComposeInput::Cli::Codex ? QStringLiteral("\033[2;5~")
+                                                  : QStringLiteral("\033[99;6u"));
     return true;
 }
 

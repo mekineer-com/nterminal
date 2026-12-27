@@ -36,7 +36,8 @@ with (root / 'received').open('ab', buffering=0) as log:
     (root / 'ready').write_text('ready')
     while chunk := os.read(0, 65536):
         log.write(chunk)
-        if 'blue' in sys.argv[3:] and b'\x1b[99;6u' in chunk:
+        copy_key = b'\x1b[2;5~' if sys.argv[0].endswith('/codex') else b'\x1b[99;6u'
+        if 'blue' in sys.argv[3:] and copy_key in chunk:
             while (root / 'delay').exists():
                 time.sleep(.01)
             payload = base64.b64encode((root / 'quote').read_bytes())
@@ -96,10 +97,16 @@ if case == 'long Codex submit':
     want = clear + paste((root / 'payload').read_bytes()) + b'\r'
 elif case == 'compose disabled':
     want = b'raw'
-elif case == 'app selection':
+elif case in ('drag', 'transfer', 'scroll-transfer', 'scroll-reselect'):
     got = (root / 'received').read_bytes()
     reports, sep, tail = got.partition(b'\x1b[99;6u')
-    assert reports.startswith(b'\x1b[<0;') and reports.endswith(b'm'), reports
+    assert reports.startswith(b'\x1b[<0;'), reports
+    if case.startswith('scroll-'):
+        assert b'\x1b[<64;' in reports, reports
+    if case == 'scroll-reselect':
+        assert reports.count(b'\x1b[<0;') == 4, reports  # Two press/release pairs
+    if case != 'scroll-transfer':
+        assert reports.endswith(b'm'), reports
     assert sep and tail == paste((root / 'quote').read_bytes()), repr(tail)
     print('PASS', case)
     sys.exit()
@@ -199,29 +206,48 @@ highlight() {
 }
 # The first drag belongs to the app. The second asks it for clean text.
 awk 'BEGIN {for (i=0; i<30; i++) printf "unwrapped quote "}' > "$tmp/quote"
-for action in drag transfer copy; do
-    start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
+for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-reselect copy; do
+    if test "$action" = codex-menu; then
+        start python3 "$tmp/codex" "$tmp" on mouse rows blue
+    else
+        start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
+    fi
     # Starting an app selection outside a previous Shift selection must replace it.
     xdotool keydown shift mousemove --window "$window" 16 99 mousedown 1 sleep 0.1 \
         mousemove --window "$window" 160 99 sleep 0.1 mouseup 1 keyup shift
     highlight 130
     sleep .3
-    if test "$action" = copy; then
-        xdotool key ctrl+c sleep .2
-        xclip -selection clipboard -o > "$tmp/copied"
-        cmp "$tmp/quote" "$tmp/copied"
-        continue
-    fi
+    case "$action" in
+        menu|codex-menu|scroll-copy|copy)
+            echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+            case "$action" in
+                menu|codex-menu) xdotool click 3 sleep .2 mousemove_relative 65 14 sleep .1 click 1 ;;
+                scroll-copy) xdotool click 4 click 5 key ctrl+c ;;
+                copy) xdotool key ctrl+c ;;
+            esac
+            sleep .2
+            # Codex handles a forwarded right-click as Copy before the menu opens.
+            if grep -q '<2;' "$tmp/received"; then echo "FAIL: duplicate right-click"; exit 1; fi
+            xclip -selection clipboard -o > "$tmp/copied"
+            cmp "$tmp/quote" "$tmp/copied" || { echo "FAIL $action"; exit 1; }
+            echo "PASS $action"
+            continue
+            ;;
+    esac
     if test "$action" = drag; then
         xdotool mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
             mousemove --window "$window" 120 155 sleep 0.2 \
             mousemove --window "$window" 130 "$((height-15))" sleep 0.1 \
             mousemove --window "$window" 155 "$((height-15))" sleep 0.1 mouseup 1
     else
+        case "$action" in
+            scroll-transfer) xdotool click 4 ;;
+            scroll-reselect) xdotool click 4; highlight 155 ;;
+        esac
         xdotool key ctrl+shift+Down
     fi
     xdotool sleep 0.2 key ctrl+shift+Up
-    check 'app selection'
+    check "$action"
 done
 
 # A late reply to Copy must not be inserted by a newer transfer.
