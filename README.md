@@ -56,19 +56,20 @@ Enable compose mode at launch with `NTERMINAL_COMPOSE=1`.
   cleanup to highlighted text, or the whole editor if nothing is selected.
   Undo restores the original text.
 
-### Editor Reflex Safety (`Ctrl+Z`)
+### Editor shortcuts
 
-If you are used to editor shortcuts, `Ctrl+Z` in a terminal can suspend the app by mistake.  
-Remap terminal control keys in your shell startup files (for example `~/.profile` and `~/.bashrc`):
+Right-click the lower editor and uncheck **Terminal keys** to use `Ctrl+C`
+and `Ctrl+V` for Copy and Paste in the terminal. Choose **Interrupt (Break)**
+in that menu to interrupt a command or send Esc to Claude Code or Codex.
+Check **Terminal keys** again to use the shortcuts in Preferences.
 
-```sh
-stty intr ^X
-stty susp ^]
-```
+With **Terminal keys** unchecked:
 
-- `Ctrl+X` becomes interrupt (`SIGINT`) instead of `Ctrl+C`.
-- `Ctrl+]` becomes suspend (`SIGTSTP`) instead of `Ctrl+Z`.
-- Open a new terminal tab/window after changing these lines.
+- In the lower editor, `Ctrl+X` cuts, `Ctrl+Z` undoes and either `Ctrl+Y`
+  or `Ctrl+Shift+Z` redoes.
+- In Claude Code and Codex, `Ctrl+Z` undoes edits to the prompt. Codex
+  also supports `Ctrl+Shift+Z` for Redo. `Ctrl+X` does nothing in either
+  agent. Other interactive programs such as nano keep their own `Ctrl+X`.
 
 ## Shortcuts
 

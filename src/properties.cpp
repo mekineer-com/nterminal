@@ -133,6 +133,7 @@ void Properties::loadSettings()
     m_motionAfterPaste = m_settings->value(QLatin1String("MotionAfterPaste"), 2).toInt();
     m_disableBracketedPasteMode = m_settings->value(QLatin1String("DisableBracketedPasteMode"), false).toBool();
     cleanIncomingText = m_settings->value(QLatin1String("CleanIncomingText"), false).toBool();
+    terminalKeys = m_settings->value(QLatin1String("TerminalKeys"), true).toBool();
 
     /* fixed tabs width */
     fixedTabWidth = m_settings->value(QLatin1String("FixedTabWidth"), true).toBool();
@@ -208,6 +209,13 @@ void Properties::loadSettings()
     }
 
     prefDialogSize = m_settings->value(QLatin1String("PrefDialogSize")).toSize();
+}
+
+void Properties::setTerminalKeys(bool enabled)
+{
+    terminalKeys = enabled;
+    m_settings->setValue(QStringLiteral("TerminalKeys"), enabled);
+    m_settings->sync();
 }
 
 void Properties::saveSettings()

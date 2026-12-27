@@ -117,6 +117,14 @@ elif case == 'no reply':
     sys.exit()
 elif case == 'empty transfer':
     want = b'\x1b[99;6u' + paste(b'draft')
+elif case == 'Codex editing keys':
+    want = b'\x1b[18~\x1b[18;2~\x19' + paste(b'hellohello')
+elif case == 'Claude editing keys':
+    want = b'\x1f\x19\x1b'
+elif case == 'terminal keys':
+    want = b'\x1a\x18\x03'
+elif case == 'other raw program':
+    want = b'\x18\x1a'
 elif case in ('Ctrl-drag', 'fullscreen drag'):
     copied = (root / 'primary').read_bytes()
     assert b'alpha beta' in copied and b'\n' not in copied, repr(copied)
@@ -298,6 +306,47 @@ drag_rows
 xdotool key ctrl+shift+Down type raw
 xdotool key F6 ctrl+a ctrl+shift+Up
 check 'blank selection'
+
+stop_app
+printf '[General]\nTerminalKeys=false\n[Shortcuts]\nQuit=Ctrl+Shift+C\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
+editor_menu() {
+    height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
+    xdotool mousemove --window "$window" 55 "$((height-13))" click 3 sleep .15
+}
+
+start python3 "$tmp/codex" "$tmp" on
+xdotool key ctrl+z ctrl+shift+z ctrl+x ctrl+c ctrl+y ctrl+shift+x ctrl+shift+c
+xdotool key ctrl+shift+Down type hello
+xdotool key ctrl+a ctrl+c End ctrl+v ctrl+z ctrl+y ctrl+a ctrl+shift+Up
+check 'Codex editing keys'
+
+start python3 "$tmp/record.py" "$tmp" off
+xdotool key ctrl+x ctrl+z
+check 'other raw program'
+
+# Editor shortcuts must not stop the job. Break must honor the configured interrupt.
+start /bin/sh -c 'stty intr ^X; trap "echo yes > interrupted" INT; cd "$1"; echo yes > ready; while :; do sleep 1; done' sh "$tmp"
+xdotool key ctrl+c ctrl+x ctrl+z
+test ! -e "$tmp/interrupted"
+editor_menu
+xdotool key Down Down Return
+wait_file "$tmp/interrupted"
+echo 'PASS Break with remapped interrupt'
+
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on
+xdotool key ctrl+z ctrl+shift+z ctrl+x ctrl+c ctrl+y
+editor_menu
+xdotool key Down Down Return
+check 'Claude editing keys'
+# Toggle Terminal keys from the editor popup and check that it survives restart.
+editor_menu
+xdotool key Down Down Down Return sleep .2
+: > "$tmp/received"
+xdotool key ctrl+shift+Up ctrl+z ctrl+x ctrl+c
+check 'terminal keys'
+start python3 "$tmp/codex" "$tmp" on
+xdotool key ctrl+shift+Up ctrl+z ctrl+x ctrl+c
+check 'terminal keys'
 
 export NTERMINAL_COMPOSE=0
 start python3 "$tmp/record.py" "$tmp" off

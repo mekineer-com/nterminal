@@ -185,8 +185,7 @@ void TabWidget::copySelection()
     {
         if (auto *term = holder->currentTerminal())
         {
-            if (auto *impl = term->impl(); impl && !impl->appSelection.copy())
-                impl->copyClipboard();
+            term->impl()->copySelection();
         }
     }
 }

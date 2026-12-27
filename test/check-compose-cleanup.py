@@ -21,6 +21,7 @@ fixture = r'''
 #include "qterminalutils.h"
 struct Properties {
     bool cleanIncomingText = false;
+    bool terminalKeys = true;
     static Properties *Instance() {
         static Properties properties;
         return &properties;
@@ -29,6 +30,7 @@ struct Properties {
 '''+editor.group()+r'''
 class ComposeInput : public QObject {
 public:
+    void addEditorActions(QMenu *) {}
     QPlainTextEdit *m_editor = new ComposeEditor(nullptr, [this](const QString &text) {
         return normalizeSelection(text);
     });

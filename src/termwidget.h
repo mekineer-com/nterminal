@@ -43,6 +43,8 @@ class TermWidgetImpl : public QTermWidget
         TermWidgetImpl(TerminalConfig &cfg, QWidget * parent=nullptr);
         virtual ~TermWidgetImpl();
         void propertiesChanged();
+        void copySelection();
+        bool handleEditorKey(QKeyEvent *key);
         AppSelection appSelection{this};
 
         bool hasCommand() const {

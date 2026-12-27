@@ -27,6 +27,7 @@
 #include <QGuiApplication>
 #include <QActionGroup>
 #include <QShortcut>
+#include <QTabWidget>
 #include <QFile>
 
 #ifdef HAVE_QDBUS
@@ -106,7 +107,7 @@ MainWindow::MainWindow(TerminalConfig &cfg,
     connect(m_bookmarksDock, &QDockWidget::visibilityChanged,
             this, &MainWindow::bookmarksDock_visibilityChanged);
 
-    connect(actAbout, &QAction::triggered, this, &MainWindow::actAbout_triggered);
+    connect(actAbout, &QAction::triggered, this, [this]() { showHelp(true); });
     connect(actAboutQt, &QAction::triggered, qApp, &QApplication::aboutQt);
     connect(&m_dropShortcut, &QxtGlobalShortcut::activated, this, &MainWindow::showHide);
 
@@ -189,6 +190,7 @@ void MainWindow::setupComposeInput()
 {
     m_compose = new ComposeInput(centralwidget, consoleTabulator, this);
     if (!m_compose->isActive()) return;
+    connect(m_compose, &ComposeInput::helpRequested, this, [this]() { showHelp(false); });
 
     auto *toCompose = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Down), this);
     connect(toCompose, &QShortcut::activated, m_compose, &ComposeInput::transferFromTerminal);
@@ -750,18 +752,43 @@ void MainWindow::closeEvent(QCloseEvent *ev)
     }
 }
 
-void MainWindow::actAbout_triggered()
+void MainWindow::showHelp(bool about)
 {
-     QMessageBox::about(this, tr("About"),
-                     QStringLiteral("<center><b><big>QTerminal %1</big></b></center><br>").arg(qApp->applicationVersion())
-                     + tr("A lightweight and powerful multiplatform terminal emulator")
-                     + QStringLiteral("<br><br>")
-                     + tr("Copyright (C) ") + tr("2013-2025")
-                     + QStringLiteral("<br><a href='https://lxqt-project.org'>")
-                     + tr("LXQt Project")
-                     + QStringLiteral("</a><br><br>")
-                     + tr("Development: ")
-                     + QStringLiteral("<a href='https://github.com/lxqt/qterminal'>https://github.com/lxqt/qterminal</a><br><br>"));
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("NTerminal"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *tabs = new QTabWidget(&dialog);
+    layout->addWidget(tabs);
+    auto addPage = [tabs](const QString &title, const QString &text) {
+        auto *label = new QLabel(text);
+        label->setWordWrap(true);
+        label->setMargin(12);
+        label->setOpenExternalLinks(true);
+        label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        tabs->addTab(label, title);
+    };
+    if (ComposeInput::isActive())
+        addPage(tr("Help"), tr(
+            "<b>Lower editor</b><br>"
+            "Enter adds a line. Ctrl+Enter replaces the terminal input with the "
+            "selection or the whole draft and submits it. F6 hides or shows the editor.<p>"
+            "<b>Ctrl+Shift+Up or Down</b> switches fields. If you select text first, "
+            "it also copies that text to the other field.<p>"
+            "<b>Terminal keys</b> uses your shortcuts from Preferences. Uncheck it for:<br>"
+            "Copy / Paste: Ctrl+C / Ctrl+V<br>"
+            "Undo: Ctrl+Z in the editor, Claude Code and Codex<br>"
+            "Redo: Ctrl+Shift+Z in the editor and Codex, or Ctrl+Y in the editor<p>"
+            "<b>Interrupt (Break)</b> interrupts a command or sends Esc to Claude Code and Codex."));
+    addPage(tr("About"), tr(
+        "<b>NTerminal</b><br>A terminal with a separate editor for drafting messages.<p>"
+        "<a href='https://github.com/mekineer-com/nterminal'>Team GhostMaker</a><p>"
+        "Based on <a href='https://github.com/lxqt/qterminal'>QTerminal %1</a><br>"
+        "Copyright (C) 2013-2025 <a href='https://lxqt-project.org'>LXQt Project</a>").arg(qApp->applicationVersion()));
+    if (about) tabs->setCurrentIndex(tabs->count() - 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
 }
 
 void MainWindow::actProperties_triggered()

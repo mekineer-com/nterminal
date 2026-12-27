@@ -6,6 +6,7 @@
 #include <QObject>
 
 class QPlainTextEdit;
+class QMenu;
 class QWidget;
 class TabWidget;
 class TermWidgetImpl;
@@ -17,7 +18,7 @@ class ComposeInput : public QObject
 public:
     ComposeInput(QWidget *container, TabWidget *tabulator, QObject *parent = nullptr);
 
-    bool isActive() const { return m_active; }
+    static bool isActive();
     QPlainTextEdit *editor() { return m_editor; }
 
     void updateHeight();
@@ -32,7 +33,11 @@ public:
     enum class Cli { Claude, Codex, Unknown };
     static Cli detectCli(TermWidgetImpl *impl);
 
+signals:
+    void helpRequested();
+
 private:
+    void addEditorActions(QMenu *menu);
     void insertSelection(QString source);
     QString normalizeSelection(const QString &text) const;
     void positionComposeEditor();
@@ -45,7 +50,6 @@ private:
     int m_editorHeight = 0;
     int m_editorBaselineHeight = 0;
     int m_terminalBottomReserve = 0;
-    bool m_active = false;
     bool m_rawMode = false;
     bool m_submitInProgress = false;
 };

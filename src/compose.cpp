@@ -24,6 +24,7 @@
 #include <cmath>
 #include <algorithm>
 #include <utility>
+#include <termios.h>
 
 #include "tabwidget.h"
 #include "termwidgetholder.h"
@@ -40,6 +41,29 @@ public:
         : QPlainTextEdit(parent), m_cleanup(std::move(cleanup)) {}
 
 protected:
+    bool event(QEvent *event) override
+    {
+        if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+            && !Properties::Instance()->terminalKeys)
+        {
+            auto *key = static_cast<QKeyEvent *>(event);
+            const auto chord = key->keyCombination();
+            if (chord == (Qt::CTRL | Qt::Key_Y) || chord == (Qt::CTRL | Qt::SHIFT | Qt::Key_C)
+                || chord == (Qt::CTRL | Qt::SHIFT | Qt::Key_V) || chord == (Qt::CTRL | Qt::SHIFT | Qt::Key_X))
+            {
+                event->accept();
+                if (event->type() == QEvent::KeyPress)
+                {
+                    if (key->key() == Qt::Key_Y) redo();
+                    if (key->key() == Qt::Key_C) copy();
+                    if (key->key() == Qt::Key_V) paste();
+                }
+                return true;
+            }
+        }
+        return QPlainTextEdit::event(event);
+    }
+
     void insertFromMimeData(const QMimeData *source) override
     {
         if (m_drop == Drop::Internal || !Properties::Instance()->cleanIncomingText)
@@ -88,15 +112,20 @@ void clearInputPass(TermWidgetImpl *impl)
 
 } // namespace
 
+bool ComposeInput::isActive()
+{
+    static const bool active = qEnvironmentVariableIsSet("NTERMINAL_COMPOSE")
+        ? qEnvironmentVariableIntValue("NTERMINAL_COMPOSE") == 1
+        : QCoreApplication::applicationName().contains(QStringLiteral("nterminal"), Qt::CaseInsensitive);
+    return active;
+}
+
 ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *parent)
     : QObject(parent),
       m_container(container),
       m_tabulator(tabulator)
 {
-    m_active = qEnvironmentVariableIsSet("NTERMINAL_COMPOSE")
-        ? qEnvironmentVariableIntValue("NTERMINAL_COMPOSE") == 1
-        : QCoreApplication::applicationName().contains(QStringLiteral("nterminal"), Qt::CaseInsensitive);
-    if (!m_active)
+    if (!isActive())
     {
         return;
     }
@@ -119,7 +148,9 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
     m_editor->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_editor, &QPlainTextEdit::customContextMenuRequested, this, [this](const QPoint &pos) {
         QMenu *menu = m_editor->createStandardContextMenu();
-        menu->addSeparator();
+        for (auto *action : menu->actions())
+            action->setText(action->text().section(QLatin1Char('\t'), 0, 0));
+        auto *separator = menu->insertSeparator(menu->actions().first());
         QAction *cleanup = menu->addAction(tr("Clean up spacing"), m_editor, [this]() {
             QTextCursor cursor = m_editor->textCursor();
             if (!cursor.hasSelection()) cursor.select(QTextCursor::Document);
@@ -132,6 +163,8 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
             m_editor->setTextCursor(cursor);
         });
         cleanup->setEnabled(!m_editor->isReadOnly() && !m_editor->document()->isEmpty());
+        menu->insertAction(separator, cleanup);
+        addEditorActions(menu);
         menu->exec(m_editor->mapToGlobal(pos));
         delete menu;
     });
@@ -153,6 +186,37 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
     updateHeight();
     onHostLayoutChanged();
     setRawInputMode(false);
+}
+
+void ComposeInput::addEditorActions(QMenu *menu)
+{
+    auto *before = menu->actions().first();
+    menu->insertAction(before, menu->addAction(tr("Help"), this, &ComposeInput::helpRequested));
+
+    QPointer<TermWidgetImpl> target = currentImpl();
+    const int foreground = target ? target->getForegroundProcessId() : -1;
+    auto *interrupt = menu->addAction(tr("Interrupt (Break)"), this, [this, target, foreground]() {
+        if (!target || target != currentImpl() || foreground != target->getForegroundProcessId() || m_submitInProgress)
+            return;
+        // A second Ctrl+C can exit an agent. Esc requests cancellation instead.
+        if (detectCli(target) != Cli::Unknown)
+            target->sendText(QStringLiteral("\x1b"));
+        else
+        {
+            termios tty{};
+            if (tcgetattr(target->getPtySlaveFd(), &tty) == 0 && (tty.c_lflag & ISIG) && tty.c_cc[VINTR])
+                target->sendText(QString(QChar::fromLatin1(tty.c_cc[VINTR])));
+            else
+                target->sendText(QStringLiteral("\x03"));
+        }
+    });
+    interrupt->setEnabled(foreground > 0 && !m_submitInProgress);
+    menu->insertAction(before, interrupt);
+    auto *keys = menu->addAction(tr("Terminal keys"));
+    keys->setCheckable(true);
+    keys->setChecked(Properties::Instance()->terminalKeys);
+    connect(keys, &QAction::triggered, this, [](bool checked) { Properties::Instance()->setTerminalKeys(checked); });
+    menu->insertAction(before, keys);
 }
 
 TermWidgetImpl *ComposeInput::currentImpl()

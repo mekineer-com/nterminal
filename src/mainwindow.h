@@ -117,7 +117,7 @@ public slots:
 private slots:
     void on_consoleTabulator_currentChanged(int);
     void propertiesChanged();
-    void actAbout_triggered();
+    void showHelp(bool about);
     void actProperties_triggered();
     void updateActionGroup(QAction *);
     void toggleBookmarks();

@@ -41,6 +41,7 @@ class Properties
 
         QFont defaultFont();
         void saveSettings();
+        void setTerminalKeys(bool enabled);
         void loadSettings();
         void migrate_settings();
         QString getShortcut(const QString &name, const QString &defaultShortcut) const;
@@ -84,6 +85,7 @@ class Properties
         int m_motionAfterPaste;
         bool m_disableBracketedPasteMode;
         bool cleanIncomingText;
+        bool terminalKeys;
 
         bool fixedTabWidth;
         int fixedTabWidthValue;

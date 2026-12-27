@@ -44,6 +44,8 @@
 #include "properties.h"
 #include "qterminalapp.h"
 #include "qterminalutils.h"
+#include "compose.h"
+#include <termios.h>
 
 static int TermWidgetCount = 0;
 
@@ -266,8 +268,60 @@ void TermWidgetImpl::bell() {
     }
 }
 
-bool TermWidget::eventFilter(QObject * /*obj*/, QEvent * ev)
+void TermWidgetImpl::copySelection()
 {
+    if (!appSelection.copy()) copyClipboard();
+}
+
+bool TermWidgetImpl::handleEditorKey(QKeyEvent *key)
+{
+    const auto mods = key->modifiers();
+    if (mods != Qt::ControlModifier && mods != (Qt::ControlModifier | Qt::ShiftModifier))
+        return false;
+    const bool shift = mods.testFlag(Qt::ShiftModifier);
+    const bool press = key->type() == QEvent::KeyPress;
+    switch (key->key())
+    {
+    case Qt::Key_C:
+        if (press) copySelection();
+        break;
+    case Qt::Key_V:
+        if (press) pasteClipboard();
+        break;
+    case Qt::Key_X:
+    case Qt::Key_Z:
+    {
+        const auto cli = ComposeInput::detectCli(this);
+        if (cli == ComposeInput::Cli::Unknown)
+        {
+            // Keep raw applications' own bindings (notably nano's Ctrl+X).
+            termios tty{};
+            if (!shift && tcgetattr(getPtySlaveFd(), &tty) == 0 && !(tty.c_lflag & ISIG))
+                return false;
+        }
+        else if (press && key->key() == Qt::Key_Z)
+        {
+            if (cli == ComposeInput::Cli::Codex)
+                sendText(shift ? QStringLiteral("\x1b[18;2~") : QStringLiteral("\x1b[18~")); // Shift+F7 / F7
+            else if (!shift)
+                sendText(QStringLiteral("\x1f")); // Claude: Ctrl+_
+        }
+        break;
+    }
+    default:
+        return false;
+    }
+    key->accept();
+    return true;
+}
+
+bool TermWidget::eventFilter(QObject *obj, QEvent * ev)
+{
+    if ((ev->type() == QEvent::ShortcutOverride || ev->type() == QEvent::KeyPress)
+        && obj == impl()->focusProxy() && ComposeInput::isActive() && !Properties::Instance()->terminalKeys
+        && impl()->handleEditorKey(static_cast<QKeyEvent *>(ev)))
+        return true;
+
     if (ev->type() == QEvent::KeyPress || ev->type() == QEvent::KeyRelease)
     {
         auto *kev = static_cast<QKeyEvent*>(ev);
