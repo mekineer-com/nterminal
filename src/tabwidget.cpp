@@ -17,11 +17,14 @@
  ***************************************************************************/
 
 #include <QTabBar>
+#include <QClipboard>
 #include <QInputDialog>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QPlainTextEdit>
 #include <QColorDialog>
 #include <QMouseEvent>
 #include <QMenu>
-#include <QActionGroup>
 #include <QMessageBox>
 #include <QTimer>
 
@@ -181,37 +184,60 @@ void TabWidget::splitCollapse()
 
 void TabWidget::copySelection()
 {
-    if (auto *holder = terminalHolder())
+    auto *focus = window()->focusWidget();
+    if (auto *editor = qobject_cast<QPlainTextEdit *>(focus))
+        editor->copy();
+    else if (auto *line = qobject_cast<QLineEdit *>(focus))
+        line->copy();
+    else if (auto *term = findParent<TermWidgetImpl>(focus); term && term->focusProxy() == focus)
+        term->copySelection();
+}
+
+static void pasteIntoFocus(QWidget *focus, QClipboard::Mode mode)
+{
+    if (auto *editor = qobject_cast<QPlainTextEdit *>(focus))
     {
-        if (auto *term = holder->currentTerminal())
+        if (editor->isReadOnly()) return;
+        if (mode == QClipboard::Clipboard)
+            editor->paste();
+        else
         {
-            term->impl()->copySelection();
+            // Qt's paste() only reads Clipboard. Use the same virtual hook for
+            // PRIMARY so ComposeEditor still applies its incoming-text cleanup.
+            struct PasteAccess : QPlainTextEdit { using QPlainTextEdit::insertFromMimeData; };
+            const auto insert = &PasteAccess::insertFromMimeData;
+            const auto *data = QGuiApplication::clipboard()->mimeData(mode);
+            if (data && data->hasText()) (editor->*insert)(data);
         }
+    }
+    else if (auto *line = qobject_cast<QLineEdit *>(focus))
+    {
+        if (line->isReadOnly()) return;
+        if (mode == QClipboard::Clipboard)
+            line->paste();
+        else
+        {
+            const QString text = QGuiApplication::clipboard()->text(mode);
+            if (!text.isEmpty()) line->insert(text);
+        }
+    }
+    else if (auto *term = findParent<TermWidgetImpl>(focus); term && term->focusProxy() == focus)
+    {
+        if (mode == QClipboard::Clipboard)
+            term->pasteFromClipboard();
+        else
+            term->pasteSelection();
     }
 }
 
 void TabWidget::pasteClipboard()
 {
-    if (auto *holder = terminalHolder())
-    {
-        if (auto *term = holder->currentTerminal())
-        {
-            if (auto *impl = term->impl())
-                impl->pasteClipboard();
-        }
-    }
+    pasteIntoFocus(window()->focusWidget(), QClipboard::Clipboard);
 }
 
 void TabWidget::pasteSelection()
 {
-    if (auto *holder = terminalHolder())
-    {
-        if (auto *term = holder->currentTerminal())
-        {
-            if (auto *impl = term->impl())
-                impl->pasteSelection();
-        }
-    }
+    pasteIntoFocus(window()->focusWidget(), QClipboard::Selection);
 }
 
 void TabWidget::zoomIn()
@@ -591,47 +617,6 @@ void TabWidget::moveLeft()
 void TabWidget::moveRight()
 {
     move(Right);
-}
-
-void TabWidget::changeScrollPosition(QAction *triggered)
-{
-    QActionGroup *scrollPosition = static_cast<QActionGroup *>(sender());
-    if(!scrollPosition)
-        return;
-
-    Properties::Instance()->scrollBarPos =
-            scrollPosition->actions().indexOf(triggered);
-
-    Properties::Instance()->saveSettings();
-    propertiesChanged();
-
-}
-
-void TabWidget::changeTabPosition(QAction *triggered)
-{
-    QActionGroup *tabPosition = static_cast<QActionGroup *>(sender());
-    if(!tabPosition)
-        return;
-
-    Properties *prop = Properties::Instance();
-    /* order is dictated from mainwindow.cpp */
-    QTabWidget::TabPosition position = (QTabWidget::TabPosition)tabPosition->actions().indexOf(triggered);
-    setTabPosition(position);
-    prop->tabsPos = position;
-    prop->saveSettings();
-}
-
-void TabWidget::changeKeyboardCursorShape(QAction *triggered)
-{
-    QActionGroup *keyboardCursorShape = static_cast<QActionGroup *>(sender());
-    if(!keyboardCursorShape)
-        return;
-
-    Properties::Instance()->keyboardCursorShape =
-            keyboardCursorShape->actions().indexOf(triggered);
-
-    Properties::Instance()->saveSettings();
-    propertiesChanged();
 }
 
 void TabWidget::propertiesChanged()

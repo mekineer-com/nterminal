@@ -310,8 +310,8 @@ PropertiesDialog::PropertiesDialog(QWidget *parent)
 
     // save the size on canceling too (it's saved on accepting by apply())
     connect(this, &QDialog::rejected, [this] {
-        Properties::Instance()->prefDialogSize = size();
-        Properties::Instance()->saveSettings();
+        auto *p = Properties::Instance();
+        p->setSetting(QStringLiteral("PrefDialogSize"), p->prefDialogSize, size());
     });
 
     // show, hide or disable some widgets on Wayland

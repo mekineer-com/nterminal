@@ -62,7 +62,7 @@ public:
 protected:
      bool event(QEvent* event) override;
      void showEvent(QShowEvent* event) override;
-     void resizeEvent(QResizeEvent* event) override;
+     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     QActionGroup *tabPosition, *scrollBarPosition, *keyboardCursorShape;
@@ -103,8 +103,6 @@ private:
     ComposeInput *m_compose = nullptr;
     QMetaObject::Connection m_composeFocusConnection;
     void setupComposeInput();
-    void syncComposeHostLayout();
-    void reconnectComposeFocusSignal();
 
     bool hasMultipleTabs(QAction *);
     bool hasMultipleSubterminals(QAction *);
@@ -115,7 +113,6 @@ public slots:
     void updateDisabledActions();
 
 private slots:
-    void on_consoleTabulator_currentChanged(int);
     void propertiesChanged();
     void showHelp(bool about);
     void actProperties_triggered();

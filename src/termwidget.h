@@ -44,6 +44,7 @@ class TermWidgetImpl : public QTermWidget
         virtual ~TermWidgetImpl();
         void propertiesChanged();
         void copySelection();
+        void pasteFromClipboard(bool repeat = false);
         bool handleEditorKey(QKeyEvent *key);
         AppSelection appSelection{this};
 

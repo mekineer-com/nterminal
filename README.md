@@ -60,7 +60,8 @@ Enable compose mode at launch with `NTERMINAL_COMPOSE=1`.
 
 Right-click the lower editor and uncheck **Terminal keys** to use `Ctrl+C`
 and `Ctrl+V` for Copy and Paste in the terminal. Choose **Interrupt (Break)**
-in that menu to interrupt a command or send Esc to Claude Code or Codex.
+to interrupt a command or send Esc to Claude Code or Codex. With the editor
+hidden, right-click the terminal and look below **Clear Active Terminal**.
 Check **Terminal keys** again to use the shortcuts in Preferences.
 
 With **Terminal keys** unchecked:
@@ -69,7 +70,11 @@ With **Terminal keys** unchecked:
   or `Ctrl+Shift+Z` redoes.
 - In Claude Code and Codex, `Ctrl+Z` undoes edits to the prompt. Codex
   also supports `Ctrl+Shift+Z` for Redo. `Ctrl+X` does nothing in either
-  agent. Other interactive programs such as nano keep their own `Ctrl+X`.
+  agent. If nano runs inside an agent, use F2 to exit.
+- `Ctrl+V` pastes an image into Claude Code or Codex when the clipboard has
+  an image but no text. Text takes priority.
+- Inside tmux or SSH, NTerminal can't identify the agent. `Ctrl+Z` can
+  still suspend the program there.
 
 ## Shortcuts
 
@@ -79,7 +84,7 @@ With **Terminal keys** unchecked:
 | `Ctrl+Numpad Enter` | Same as above |
 | `Ctrl+Shift+Up` | Move focus to the terminal. If text is selected in the editor, insert it at the terminal cursor without submitting. Use `Ctrl+A` first to insert the whole draft. In programs without bracketed paste, one line transfers without its final newline; multiple lines stay in the editor. |
 | `Ctrl+Shift+Down` | Pull terminal selection into editor |
-| `F6` | Toggle compose/raw mode |
+| `F6` | Hide or show the lower editor |
 
 When Grok Build has terminal focus, `Esc` sends the `Ctrl+C` event Grok uses to
 cancel its current turn. Other CLIs and the compose editor keep normal `Esc` behavior.
@@ -88,8 +93,9 @@ cancel its current turn. Other CLIs and the compose editor keep normal `Esc` beh
 
 When Claude Code or Codex is running in fullscreen mode, drag to highlight text.
 Then drag the highlight into another terminal, press `Ctrl+Shift+Down` to insert
-it in the editor, or use **Copy Selection** to copy it. All three ask the app
-to copy the original text to the clipboard, without extra line breaks or quote bars.
+it in the editor, or use **Copy Selection** to copy it. All three use the
+original text without extra line breaks or quote bars. Dragging and transferring
+text from Codex also update the desktop clipboard. In Claude Code, only Copy does.
 
 Copy and `Ctrl+Shift+Down` also work after double-clicking a word, triple-clicking
 a line, scrolling, or adjusting the highlight with the keyboard. To drag that
@@ -123,7 +129,6 @@ NTerminal uses [our QTermWidget fork](https://github.com/mekineer-com/qtermwidge
 |------|---------|
 | `src/compose.cpp` | Compose editor, CLI detection, submit/transfer/clear |
 | `src/compose.h` | `ComposeInput` class |
-| `src/updatecheck.cpp` | GitHub release update checker |
 | `lib/qtermwidget/` | Vendored patched QTermWidget submodule |
 
 ## Known Limitations

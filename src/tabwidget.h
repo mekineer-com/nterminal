@@ -34,7 +34,6 @@
 class TabBar;
 class TermWidgetHolder;
 class QAction;
-class QActionGroup;
 class TabSwitcher;
 
 class TabWidget : public QTabWidget
@@ -83,9 +82,6 @@ public slots:
     void zoomOut();
     void zoomReset();
 
-    void changeTabPosition(QAction *);
-    void changeScrollPosition(QAction *);
-    void changeKeyboardCursorShape(QAction *);
     void propertiesChanged();
 
     void clearActiveTerminal();

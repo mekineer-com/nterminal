@@ -17,8 +17,11 @@
  ***************************************************************************/
 
 #include <QMenu>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QGuiApplication>
+#include <QClipboard>
+#include <QMimeData>
 #include <QPainter>
 #include <QDesktopServices>
 #include <QMessageBox>
@@ -185,42 +188,45 @@ void TermWidgetImpl::customContextMenuCall(const QPoint & pos)
     {
         return;
     }
-    QMenu menu(mainWindow);
+    QPointer<QMenu> menu(new QMenu(this));
     QMap<QString, QAction*> actions = mainWindow->leaseActions();
 
     QList<QAction*> extraActions = filterActions(pos);
     for (auto& action : extraActions)
     {
-        menu.addAction(action);
+        menu->addAction(action);
     }
 
     if (!actions.isEmpty())
     {
-        menu.addSeparator();
+        menu->addSeparator();
     }
 
-    menu.addAction(actions[QStringLiteral(COPY_SELECTION)]);
-    menu.addAction(actions[QStringLiteral(PASTE_CLIPBOARD)]);
-    menu.addAction(actions[QStringLiteral(PASTE_SELECTION)]);
-    menu.addAction(actions[QStringLiteral(ZOOM_IN)]);
-    menu.addAction(actions[QStringLiteral(ZOOM_OUT)]);
-    menu.addAction(actions[QStringLiteral(ZOOM_RESET)]);
-    menu.addSeparator();
-    menu.addAction(actions[QStringLiteral(CLEAR_TERMINAL)]);
-    menu.addAction(actions[QStringLiteral(SPLIT_HORIZONTAL)]);
-    menu.addAction(actions[QStringLiteral(SPLIT_VERTICAL)]);
-    menu.addAction(actions[QStringLiteral(SUB_COLLAPSE)]);
-    menu.addSeparator();
-    menu.addAction(actions[QStringLiteral(TOGGLE_MENU)]);
-    menu.addAction(actions[QStringLiteral(TOGGLE_BOOKMARKS)]);
-    menu.addAction(actions[QStringLiteral(HIDE_WINDOW_BORDERS)]);
-    menu.addAction(actions[QStringLiteral(PREFERENCES)]);
+    menu->addAction(actions[QStringLiteral(COPY_SELECTION)]);
+    menu->addAction(actions[QStringLiteral(PASTE_CLIPBOARD)]);
+    menu->addAction(actions[QStringLiteral(PASTE_SELECTION)]);
+    menu->addAction(actions[QStringLiteral(ZOOM_IN)]);
+    menu->addAction(actions[QStringLiteral(ZOOM_OUT)]);
+    menu->addAction(actions[QStringLiteral(ZOOM_RESET)]);
+    menu->addSeparator();
+    menu->addAction(actions[QStringLiteral(CLEAR_TERMINAL)]);
+    if (ComposeInput::isActive() && !Properties::Instance()->terminalKeys)
+        ComposeInput::addInterrupt(menu, this);
+    menu->addAction(actions[QStringLiteral(SPLIT_HORIZONTAL)]);
+    menu->addAction(actions[QStringLiteral(SPLIT_VERTICAL)]);
+    menu->addAction(actions[QStringLiteral(SUB_COLLAPSE)]);
+    menu->addSeparator();
+    menu->addAction(actions[QStringLiteral(TOGGLE_MENU)]);
+    menu->addAction(actions[QStringLiteral(TOGGLE_BOOKMARKS)]);
+    menu->addAction(actions[QStringLiteral(HIDE_WINDOW_BORDERS)]);
+    menu->addAction(actions[QStringLiteral(PREFERENCES)]);
 
     // The disabled actions should be updated before showing the menu because
     // the "Actions" menu of the main window may have not been shown yet.
     mainWindow->updateDisabledActions();
 
-    menu.exec(mapToGlobal(pos));
+    menu->exec(mapToGlobal(pos));
+    delete menu;
 }
 
 void TermWidgetImpl::zoomIn()
@@ -273,6 +279,19 @@ void TermWidgetImpl::copySelection()
     if (!appSelection.copy()) copyClipboard();
 }
 
+void TermWidgetImpl::pasteFromClipboard(bool repeat)
+{
+    const auto *data = QGuiApplication::clipboard()->mimeData();
+    if (data && !data->hasText() && data->hasImage() && ComposeInput::isActive()
+        && !Properties::Instance()->terminalKeys && ComposeInput::detectCli(this) != ComposeInput::Cli::Unknown)
+    {
+        // The agent reads images itself, not as bracketed text.
+        if (!repeat) sendText(QStringLiteral("\x16"));
+        return;
+    }
+    pasteClipboard();
+}
+
 bool TermWidgetImpl::handleEditorKey(QKeyEvent *key)
 {
     const auto mods = key->modifiers();
@@ -286,21 +305,29 @@ bool TermWidgetImpl::handleEditorKey(QKeyEvent *key)
         if (press) copySelection();
         break;
     case Qt::Key_V:
-        if (press) pasteClipboard();
+        if (press) pasteFromClipboard(key->isAutoRepeat());
         break;
     case Qt::Key_X:
     case Qt::Key_Z:
     {
+        // Reserve the shortcut even when the program will handle the key press.
+        if (!press) break;
         const auto cli = ComposeInput::detectCli(this);
         if (cli == ComposeInput::Cli::Unknown)
         {
-            // Keep raw applications' own bindings (notably nano's Ctrl+X).
+            // Keep native bindings unless this key would signal the foreground job.
             termios tty{};
-            if (!shift && tcgetattr(getPtySlaveFd(), &tty) == 0 && !(tty.c_lflag & ISIG))
-                return false;
+            if (!shift && tcgetattr(getPtySlaveFd(), &tty) == 0)
+            {
+                const cc_t control = key->key() == Qt::Key_X ? '\x18' : '\x1a';
+                if (!(tty.c_lflag & ISIG)
+                    || (control != tty.c_cc[VINTR] && control != tty.c_cc[VQUIT] && control != tty.c_cc[VSUSP]))
+                    return false;
+            }
         }
-        else if (press && key->key() == Qt::Key_Z)
+        else if (key->key() == Qt::Key_Z)
         {
+            appSelection.forgetRange();
             if (cli == ComposeInput::Cli::Codex)
                 sendText(shift ? QStringLiteral("\x1b[18;2~") : QStringLiteral("\x1b[18~")); // Shift+F7 / F7
             else if (!shift)

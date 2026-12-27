@@ -6,6 +6,7 @@
 #include <QObject>
 
 class QPlainTextEdit;
+class QAction;
 class QMenu;
 class QWidget;
 class TabWidget;
@@ -32,6 +33,7 @@ public:
     TermWidgetImpl *currentImpl();
     enum class Cli { Claude, Codex, Unknown };
     static Cli detectCli(TermWidgetImpl *impl);
+    static void addInterrupt(QMenu *menu, TermWidgetImpl *term, QAction *before = nullptr);
 
 signals:
     void helpRequested();

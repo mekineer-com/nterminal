@@ -895,7 +895,7 @@
                  <string>Copy and drag selections from Claude Code and Codex</string>
                 </property>
                 <property name="toolTip">
-                 <string>Use the app's text instead of the displayed line breaks and quote bars. Dragging or sending it to the editor also copies it to the clipboard.</string>
+                 <string>Use the original text without extra line breaks or quote bars. Dragging or transferring text from Codex also updates the clipboard.</string>
                 </property>
                </widget>
               </item>

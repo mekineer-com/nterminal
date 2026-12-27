@@ -16,6 +16,8 @@
  ***************************************************************************/
 
 #include <QRegularExpression>
+#include <QFile>
+#include <QFileInfo>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
@@ -23,6 +25,14 @@
 #include "qterminalutils.h"
 
 using namespace Qt::Literals::StringLiterals;
+
+QByteArray executableName(const QString &proc)
+{
+    QByteArray name = QFile::encodeName(QFileInfo(QFile::symLinkTarget(proc + u"exe"_s)).fileName());
+    // Linux keeps the running executable alive across package upgrades.
+    if (name.endsWith(" (deleted)")) name.chop(sizeof(" (deleted)") - 1);
+    return name;
+}
 
 QString composeTransferText(const QTextCursor& cursor)
 {

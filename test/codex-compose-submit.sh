@@ -32,10 +32,21 @@ if 'mouse' in sys.argv[3:]:
     os.write(1, b'\x1b[?1049h\x1b[?1002h\x1b[?1006h')
 if 'rows' in sys.argv[3:]:
     os.write(1, (b'alpha beta gamma ' * 3 + b'\r\n') * 40)
+if 'x11' in sys.argv[3:]:
+    import subprocess
+    owner = root / 'bin/codex'
+    clip = subprocess.Popen([owner, '-quiet', '-selection', 'clipboard'], stdin=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    owner.unlink()  # Simulate an upgrade after the client starts but before it copies.
 with (root / 'received').open('ab', buffering=0) as log:
     (root / 'ready').write_text('ready')
     while chunk := os.read(0, 65536):
+        if 'exit-early' in sys.argv[3:]:
+            break
         log.write(chunk)
+        if 'x11' in sys.argv[3:] and b'\x1b[2;5~' in chunk:
+            clip.stdin.write(b'old binary')
+            clip.stdin.close()
         copy_key = b'\x1b[2;5~' if sys.argv[0].endswith('/codex') else b'\x1b[99;6u'
         if 'blue' in sys.argv[3:] and copy_key in chunk:
             while (root / 'delay').exists():
@@ -125,6 +136,12 @@ elif case == 'terminal keys':
     want = b'\x1a\x18\x03'
 elif case == 'other raw program':
     want = b'\x18\x1a'
+elif case == 'one transfer':
+    want = paste(b'once')
+elif case == 'upgraded Codex':
+    want = b'\x1b[2;5~' + paste(b'old binary')
+elif case == 'image paste':
+    want = b'\x16\x16'
 elif case in ('Ctrl-drag', 'fullscreen drag'):
     copied = (root / 'primary').read_bytes()
     assert b'alpha beta' in copied and b'\n' not in copied, repr(copied)
@@ -150,6 +167,55 @@ PY
 }
 
 export NTERMINAL_COMPOSE=1
+editor_menu() {
+    height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
+    xdotool mousemove --window "$window" 55 "$((height-13))" click 3 sleep .15
+}
+
+# Close the last terminal while a popup is still open.
+ulimit -c 0
+for popup in editor help terminal; do
+    start /bin/sh -c 'echo ready > "$1/ready"; while ! test -f "$1/finish"; do sleep .05; done' sh "$tmp"
+    case "$popup" in
+        editor) editor_menu ;;
+        help) editor_menu; xdotool key Down Return sleep .2 ;;
+        terminal) xdotool mousemove --window "$window" 45 144 click 3 sleep .12 ;;
+    esac
+    touch "$tmp/finish"
+    for attempt in $(seq 1 40); do kill -0 "$app" 2>/dev/null || break; sleep .1; done
+    if kill -0 "$app" 2>/dev/null || ! wait "$app"; then echo "FAIL $popup exit"; exit 1; fi
+    app=
+    rm "$tmp/finish"
+    echo "PASS exit with $popup open"
+done
+
+# An agent may return to the shell during the delayed clear/paste/Enter sequence.
+# Another recorder takes its place, so even a regression cannot execute a draft.
+start /bin/sh -ic '"$1/claude.exe" "$1/record.py" "$1" off exit-early; exec python3 "$1/record.py" "$1" off' sh "$tmp"
+xdotool key ctrl+shift+Down type unsent
+xdotool key ctrl+Return sleep .6
+test ! -s "$tmp/received" || { echo 'FAIL: input reached the next job'; exit 1; }
+xdotool key ctrl+a ctrl+c
+test "$(xclip -selection clipboard -o)" = unsent || { echo 'FAIL: draft lost on exit'; exit 1; }
+echo 'PASS agent exit during submit'
+
+start python3 "$tmp/record.py" "$tmp" on
+xdotool key ctrl+shift+Down type once
+xdotool key ctrl+a ctrl+shift+Up ctrl+shift+Down ctrl+shift+Up
+check 'one transfer'
+
+start python3 "$tmp/record.py" "$tmp" off
+printf 'primary\n' | xclip -selection primary -i 2>"$tmp/xclip.log"
+xdotool key ctrl+shift+Down shift+Insert ctrl+a ctrl+c
+test ! -s "$tmp/received" && test "$(xclip -selection clipboard -o)" = primary || exit 1
+echo 'PASS Shift+Insert stays in editor'
+
+mkdir "$tmp/bin"
+cp "$(command -v xclip)" "$tmp/bin/codex"
+start /bin/sh "$tmp/codex-multi-auth-codex" "$tmp" on wrapper mouse x11
+xdotool key ctrl+shift+Up ctrl+shift+Down sleep .25 key ctrl+a ctrl+shift+Up
+check 'upgraded Codex'
+
 for case in 'Wrapper off' 'shell off' 'Codex off' 'Claude off' 'plain off' 'plain on' \
     'unshare off' 'Sandbox off'; do
     set -- $case
@@ -194,7 +260,7 @@ drag_rows() {
 start python3 "$tmp/record.py" "$tmp" on rows
 xdotool keydown ctrl
 drag_rows
-xdotool keyup ctrl key ctrl+shift+Down ctrl+a ctrl+shift+Up
+xdotool keyup ctrl key ctrl+shift+Down ctrl+shift+Up ctrl+shift+Down ctrl+a ctrl+shift+Up
 check 'Ctrl-drag'
 
 # Shift selects terminal text. Dragging it to the editor should need no modifier.
@@ -213,6 +279,16 @@ check 'fullscreen drag'
 
 stop_app
 printf '[Shortcuts]\nCopy%%20Selection=Ctrl+C\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
+start python3 "$tmp/codex" "$tmp" on mouse rows blue
+xdotool keydown shift mousemove --window "$window" 15 130 mousedown 1 sleep .1 \
+    mousemove --window "$window" 280 130 sleep .1 mouseup 1 keyup shift
+xclip -selection primary -o > "$tmp/primary"
+xdotool click 3 sleep .2 key Down Return sleep .1
+test ! -s "$tmp/received" || { echo 'FAIL: Shift selection reached the app'; exit 1; }
+xclip -selection clipboard -o > "$tmp/copied"
+cmp "$tmp/primary" "$tmp/copied"
+echo 'PASS Shift selection right-click'
+
 highlight() {
     xdotool mousemove --window "$window" 15 "$1" mousedown 1 sleep 0.06 \
         mousemove --window "$window" 245 "$(($1+60))" sleep 0.06 mouseup 1
@@ -309,20 +385,35 @@ check 'blank selection'
 
 stop_app
 printf '[General]\nTerminalKeys=false\n[Shortcuts]\nQuit=Ctrl+Shift+C\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
-editor_menu() {
-    height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
-    xdotool mousemove --window "$window" 55 "$((height-13))" click 3 sleep .15
-}
-
 start python3 "$tmp/codex" "$tmp" on
 xdotool key ctrl+z ctrl+shift+z ctrl+x ctrl+c ctrl+y ctrl+shift+x ctrl+shift+c
 xdotool key ctrl+shift+Down type hello
 xdotool key ctrl+a ctrl+c End ctrl+v ctrl+z ctrl+y ctrl+a ctrl+shift+Up
 check 'Codex editing keys'
 
+# An image-only clipboard should reach the agent as a paste key, not text.
+printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' |
+    base64 -d | xclip -selection clipboard -t image/png -i 2>"$tmp/xclip.log"
+: > "$tmp/received"
+xdotool key ctrl+v ctrl+shift+v
+check 'image paste'
+
 start python3 "$tmp/record.py" "$tmp" off
 xdotool key ctrl+x ctrl+z
 check 'other raw program'
+
+# An interactive loop changes foreground group every time it runs sleep.
+start /bin/sh -c 'cd "$1"; echo ready >ready; exec /bin/sh -i' sh "$tmp"
+xdotool key ctrl+shift+Up
+xdotool type --delay 3 'while :; do echo x >>counter; sleep .15; done'
+xdotool key Return
+wait_file "$tmp/counter"
+editor_menu
+xdotool sleep .45 key Down Down Return sleep .35
+lines=$(wc -l < "$tmp/counter")
+sleep .5
+test "$lines" -eq "$(wc -l < "$tmp/counter")" || { echo 'FAIL: loop still running'; exit 1; }
+echo 'PASS Break interrupts an interactive loop'
 
 # Editor shortcuts must not stop the job. Break must honor the configured interrupt.
 start /bin/sh -c 'stty intr ^X; trap "echo yes > interrupted" INT; cd "$1"; echo yes > ready; while :; do sleep 1; done' sh "$tmp"

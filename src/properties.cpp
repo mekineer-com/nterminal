@@ -213,8 +213,7 @@ void Properties::loadSettings()
 
 void Properties::setTerminalKeys(bool enabled)
 {
-    terminalKeys = enabled;
-    m_settings->setValue(QStringLiteral("TerminalKeys"), enabled);
+    setSetting(QStringLiteral("TerminalKeys"), terminalKeys, enabled);
     m_settings->sync();
 }
 
@@ -246,10 +245,7 @@ void Properties::saveSettings()
     }
     m_settings->endGroup();
 
-    m_settings->setValue(QLatin1String("MainWindow/size"), mainWindowSize);
     m_settings->setValue(QLatin1String("MainWindow/fixedSize"), fixedWindowSize);
-    m_settings->setValue(QLatin1String("MainWindow/pos"), mainWindowPosition);
-    m_settings->setValue(QLatin1String("MainWindow/state"), mainWindowState);
 
     m_settings->setValue(QLatin1String("HistoryLimited"), historyLimited);
     m_settings->setValue(QLatin1String("HistoryLimitedTo"), historyLimitedTo);
@@ -288,7 +284,6 @@ void Properties::saveSettings()
     m_settings->setValue(QLatin1String("CloseTabOnMiddleClick"), closeTabOnMiddleClick);
 
     m_settings->setValue(QLatin1String("Borderless"), borderless);
-    m_settings->setValue(QLatin1String("TabBarless"), tabBarless);
     m_settings->setValue(QLatin1String("BoldIntense"), boldIntense);
     m_settings->setValue(QLatin1String("NoMenubarAccel"), noMenubarAccel);
     m_settings->setValue(QLatin1String("MenuVisible"), menuVisible);
@@ -304,7 +299,6 @@ void Properties::saveSettings()
 
     // bookmarks
     m_settings->setValue(QLatin1String("UseBookmarks"), useBookmarks);
-    m_settings->setValue(QLatin1String("BookmarksVisible"), bookmarksVisible);
     m_settings->setValue(QLatin1String("BookmarksFile"), bookmarksFile);
 
     m_settings->setValue(QLatin1String("TerminalsPreset"), terminalsPreset);
@@ -328,7 +322,6 @@ void Properties::saveSettings()
     m_settings->setValue(QLatin1String("AppSelection"), appSelection);
     m_settings->setValue(QLatin1String("WordCharacters"), wordCharacters);
 
-    m_settings->setValue(QLatin1String("LastWindowMaximized"), windowMaximized);
     m_settings->setValue(QLatin1String("SwapMouseButtons2and3"), swapMouseButtons2and3);
 
     int autoDelay = mouseAutoHideDelay;

@@ -26,6 +26,7 @@ class QTextCursor;
 
 QStringList parse_command(const QString& str);
 bool commandLineIsGrok(const QByteArray& commandLine);
+QByteArray executableName(const QString &proc);
 QString composeTransferText(const QTextCursor& cursor);
 
 #endif

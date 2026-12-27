@@ -41,6 +41,12 @@ class Properties
 
         QFont defaultFont();
         void saveSettings();
+        template<typename T>
+        void setSetting(const QString &key, T &field, const T &value)
+        {
+            field = value;
+            m_settings->setValue(key, value);
+        }
         void setTerminalKeys(bool enabled);
         void loadSettings();
         void migrate_settings();

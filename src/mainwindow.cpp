@@ -46,7 +46,6 @@
 #include "bookmarkswidget.h"
 #include "qterminalapp.h"
 #include "dbusaddressable.h"
-#include "updatecheck.h"
 
 #include <LayerShellQt/Shell>
 #include <LayerShellQt/Window>
@@ -160,13 +159,6 @@ MainWindow::MainWindow(TerminalConfig &cfg,
         m_compose->setRawInputMode(false);
         m_compose->focusTerminal();
     }
-
-    auto *uc = new UpdateCheck(this);
-    connect(uc, &UpdateCheck::updateAvailable, this, [](const QString &cur, const QString &latest, const QString &url) {
-        qInfo("nterminal update available: %s → %s  %s",
-              qPrintable(cur), qPrintable(latest), qPrintable(url));
-    });
-    uc->check();
 }
 
 void MainWindow::rebuildActions()
@@ -190,6 +182,7 @@ void MainWindow::setupComposeInput()
 {
     m_compose = new ComposeInput(centralwidget, consoleTabulator, this);
     if (!m_compose->isActive()) return;
+    centralwidget->installEventFilter(this);
     connect(m_compose, &ComposeInput::helpRequested, this, [this]() { showHelp(false); });
 
     auto *toCompose = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Down), this);
@@ -206,36 +199,14 @@ void MainWindow::setupComposeInput()
     });
     addAction(toggle);
 
-    reconnectComposeFocusSignal();
-    syncComposeHostLayout();
-}
-
-void MainWindow::syncComposeHostLayout()
-{
-    if (m_compose == nullptr || !m_compose->isActive())
-    {
-        return;
-    }
-    m_compose->onHostLayoutChanged();
-}
-
-void MainWindow::reconnectComposeFocusSignal()
-{
-    QObject::disconnect(m_composeFocusConnection);
-
-    if (m_compose == nullptr || !m_compose->isActive())
-    {
-        return;
-    }
-
-    auto *holder = consoleTabulator->terminalHolder();
-    if (holder == nullptr)
-    {
-        return;
-    }
-
-    m_composeFocusConnection = connect(holder, &TermWidgetHolder::termFocusChanged, this, [this]() {
-        syncComposeHostLayout();
+    connect(consoleTabulator, &QTabWidget::currentChanged, this, [this]() {
+        QObject::disconnect(m_composeFocusConnection);
+        if (auto *holder = consoleTabulator->terminalHolder())
+        {
+            m_composeFocusConnection = connect(holder, &TermWidgetHolder::termFocusChanged,
+                                               m_compose, &ComposeInput::onHostLayoutChanged);
+            m_compose->onHostLayoutChanged();
+        }
     });
 }
 
@@ -501,7 +472,7 @@ void MainWindow::setup_ViewMenu_Actions()
     showTabBarAction->setChecked(!Properties::Instance()->tabBarless);
     setup_Action(SHOW_TAB_BAR, showTabBarAction,
                  nullptr, this, SLOT(toggleTabBar()), menu_Window);
-    toggleTabBar();
+    consoleTabulator->showHideTabBar();
 
     QAction *toggleFullscreen = new QAction(tr("Fullscreen"), settingOwner);
     toggleFullscreen->setCheckable(true);
@@ -513,6 +484,19 @@ void MainWindow::setup_ViewMenu_Actions()
                  TOGGLE_BOOKMARKS_SHORTCUT, this, SLOT(toggleBookmarks()), menu_Window);
 
     menu_Window->addSeparator();
+
+    auto setupViewGroup = [this](QActionGroup *group, const QString &key, int &setting) {
+        for (auto *action : group->actions())
+            action->setCheckable(true);
+        connect(group, &QActionGroup::triggered, this, [this, group, key, &setting](QAction *action) {
+            const int index = group->actions().indexOf(action);
+            Properties::Instance()->setSetting(key, setting, index);
+            if (group == tabPosition)
+                consoleTabulator->setTabPosition(static_cast<QTabWidget::TabPosition>(index));
+            else
+                consoleTabulator->propertiesChanged();
+        });
+    };
 
     /* tabs position */
     if (tabPosition == nullptr) {
@@ -526,16 +510,11 @@ void MainWindow::setup_ViewMenu_Actions()
         tabPosition->addAction(tabLeft);
         tabPosition->addAction(tabRight);
 
-        for(int i = 0; i < tabPosition->actions().size(); ++i)
-            tabPosition->actions().at(i)->setCheckable(true);
+        setupViewGroup(tabPosition, QStringLiteral("TabsPosition"), Properties::Instance()->tabsPos);
     }
-
 
     if( tabPosition->actions().count() > Properties::Instance()->tabsPos )
         tabPosition->actions().at(Properties::Instance()->tabsPos)->setChecked(true);
-
-    connect(tabPosition, &QActionGroup::triggered,
-            consoleTabulator, &TabWidget::changeTabPosition);
 
     if (tabPosMenu == nullptr) {
         tabPosMenu = new QMenu(tr("&Tabs Layout"), menu_Window);
@@ -562,14 +541,9 @@ void MainWindow::setup_ViewMenu_Actions()
         scrollBarPosition->addAction(scrollLeft);
         scrollBarPosition->addAction(scrollRight);
 
-        for(int i = 0; i < scrollBarPosition->actions().size(); ++i)
-            scrollBarPosition->actions().at(i)->setCheckable(true);
-
+        setupViewGroup(scrollBarPosition, QStringLiteral("ScrollbarPosition"), Properties::Instance()->scrollBarPos);
         if( Properties::Instance()->scrollBarPos < scrollBarPosition->actions().size() )
             scrollBarPosition->actions().at(Properties::Instance()->scrollBarPos)->setChecked(true);
-        connect(scrollBarPosition, &QActionGroup::triggered,
-                consoleTabulator, &TabWidget::changeScrollPosition);
-
     }
     if (scrollPosMenu == nullptr) {
         scrollPosMenu = new QMenu(tr("S&crollbar Layout"), menu_Window);
@@ -593,14 +567,9 @@ void MainWindow::setup_ViewMenu_Actions()
         keyboardCursorShape->addAction(block);
         keyboardCursorShape->addAction(underline);
         keyboardCursorShape->addAction(ibeam);
-        for(int i = 0; i < keyboardCursorShape->actions().size(); ++i)
-            keyboardCursorShape->actions().at(i)->setCheckable(true);
-
+        setupViewGroup(keyboardCursorShape, QStringLiteral("KeyboardCursorShape"), Properties::Instance()->keyboardCursorShape);
         if( Properties::Instance()->keyboardCursorShape < keyboardCursorShape->actions().size() )
             keyboardCursorShape->actions().at(Properties::Instance()->keyboardCursorShape)->setChecked(true);
-
-        connect(keyboardCursorShape, &QActionGroup::triggered,
-                consoleTabulator, &TabWidget::changeKeyboardCursorShape);
     }
 
     if (keyboardCursorShapeMenu == nullptr) {
@@ -633,15 +602,10 @@ void MainWindow::setupCustomDirs()
     TermWidgetImpl::addCustomColorSchemeDir(dir);
 }
 
-void MainWindow::on_consoleTabulator_currentChanged(int)
-{
-    reconnectComposeFocusSignal();
-    syncComposeHostLayout();
-}
-
 void MainWindow::toggleTabBar()
 {
-    Properties::Instance()->tabBarless = !actions[QLatin1String(SHOW_TAB_BAR)]->isChecked();
+    auto *p = Properties::Instance();
+    p->setSetting(QStringLiteral("TabBarless"), p->tabBarless, !actions[QLatin1String(SHOW_TAB_BAR)]->isChecked());
     consoleTabulator->showHideTabBar();
 }
 
@@ -650,14 +614,16 @@ void MainWindow::toggleBorderless()
     setWindowFlags(windowFlags() ^ Qt::FramelessWindowHint);
     show();
     setWindowState(Qt::WindowActive); /* don't loose focus on the window */
-    Properties::Instance()->borderless = actions[QLatin1String(HIDE_WINDOW_BORDERS)]->isChecked();
+    auto *p = Properties::Instance();
+    p->setSetting(QStringLiteral("Borderless"), p->borderless, actions[QLatin1String(HIDE_WINDOW_BORDERS)]->isChecked());
     realign();
 }
 
 void MainWindow::toggleMenu()
 {
     m_menuBar->setVisible(!m_menuBar->isVisible());
-    Properties::Instance()->menuVisible = m_menuBar->isVisible();
+    auto *p = Properties::Instance();
+    p->setSetting(QStringLiteral("MenuVisible"), p->menuVisible, m_menuBar->isVisible());
 }
 
 void MainWindow::showFullscreen(bool fullscreen)
@@ -724,22 +690,17 @@ void MainWindow::closeEvent(QCloseEvent *ev)
         // do not save state and geometry in drop mode
         if (!m_dropMode)
         {
-            if (Properties::Instance()->savePosOnExit)
+            auto *p = Properties::Instance();
+            if (p->savePosOnExit)
+                p->setSetting(QStringLiteral("MainWindow/pos"), p->mainWindowPosition, pos());
+            if (p->saveSizeOnExit)
             {
-                Properties::Instance()->mainWindowPosition = pos();
+                p->setSetting(QStringLiteral("MainWindow/size"), p->mainWindowSize, size());
+                p->setSetting(QStringLiteral("LastWindowMaximized"), p->windowMaximized, isMaximized());
             }
-            if (Properties::Instance()->saveSizeOnExit)
-            {
-                Properties::Instance()->mainWindowSize = size();
-                Properties::Instance()->windowMaximized = isMaximized();
-            }
-            if (Properties::Instance()->saveStateOnExit)
-            {
-                Properties::Instance()->mainWindowState = saveState();
-            }
+            if (p->saveStateOnExit)
+                p->setSetting(QStringLiteral("MainWindow/state"), p->mainWindowState, saveState());
         }
-        rebuildActions(); // shortcuts may have changed by another running instance
-        Properties::Instance()->saveSettings();
         for (int i = consoleTabulator->count(); i > 0; --i)
         {
             consoleTabulator->removeTab(i - 1);
@@ -754,10 +715,11 @@ void MainWindow::closeEvent(QCloseEvent *ev)
 
 void MainWindow::showHelp(bool about)
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("NTerminal"));
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *tabs = new QTabWidget(&dialog);
+    auto *dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(QStringLiteral("NTerminal"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *tabs = new QTabWidget(dialog);
     layout->addWidget(tabs);
     auto addPage = [tabs](const QString &title, const QString &text) {
         auto *label = new QLabel(text);
@@ -786,9 +748,9 @@ void MainWindow::showHelp(bool about)
         "Copyright (C) 2013-2025 <a href='https://lxqt-project.org'>LXQt Project</a>").arg(qApp->applicationVersion()));
     if (about) tabs->setCurrentIndex(tabs->count() - 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
     layout->addWidget(buttons);
-    dialog.exec();
+    dialog->open();
 }
 
 void MainWindow::actProperties_triggered()
@@ -915,7 +877,9 @@ void MainWindow::showHide()
 
 void MainWindow::setKeepOpen(bool value)
 {
-    Properties::Instance()->dropKeepOpen = value;
+    auto *p = Properties::Instance();
+    if (p->dropKeepOpen != value)
+        p->setSetting(QStringLiteral("DropMode/KeepOpen"), p->dropKeepOpen, value);
     if (!m_dropLockButton)
         return;
 
@@ -977,11 +941,6 @@ void MainWindow::handleHistory()
 
 bool MainWindow::event(QEvent *event)
 {
-    if (event->type() == QEvent::Show || event->type() == QEvent::Hide)
-    {
-        syncComposeHostLayout();
-    }
-
     if (event->type() == QEvent::WindowDeactivate)
     {
         if (m_dropMode &&
@@ -1029,10 +988,11 @@ bool MainWindow::event(QEvent *event)
     return QMainWindow::event(event);
 }
 
-void MainWindow::resizeEvent(QResizeEvent* event)
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
-    QMainWindow::resizeEvent(event);
-    syncComposeHostLayout();
+    if (watched == centralwidget && event->type() == QEvent::Resize)
+        m_compose->onHostLayoutChanged();
+    return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::showEvent(QShowEvent* event)
@@ -1045,7 +1005,6 @@ void MainWindow::showEvent(QShowEvent* event)
         m_layerWindow->setMargins(QMargins(hMargin, 0, hMargin, vMargin));
     }
     QMainWindow::showEvent(event);
-    syncComposeHostLayout();
 }
 
 void MainWindow::newTerminalWindow()
@@ -1094,7 +1053,9 @@ void MainWindow::bookmarksWidget_callCommand(const QString& cmd)
 
 void MainWindow::bookmarksDock_visibilityChanged(bool visible)
 {
-    Properties::Instance()->bookmarksVisible = visible;
+    auto *p = Properties::Instance();
+    if (p->useBookmarks && visible != m_bookmarksDock->isHidden() && p->bookmarksVisible != visible)
+        p->setSetting(QStringLiteral("BookmarksVisible"), p->bookmarksVisible, visible);
     if (!visible)
     { // this is especially needed in the drop-down mode
         if (auto *holder = consoleTabulator->terminalHolder())

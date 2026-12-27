@@ -12,10 +12,10 @@ class AppSelection : public QObject
 public:
     explicit AppSelection(TermWidgetImpl *terminal);
     bool copy(std::function<void(const QString &)> receive = {});
+    void forgetRange();
 
 private:
     bool eventFilter(QObject *, QEvent *) override;
-    void cancel();
     void receiveOutput(const QString &data);
     void deliver(const QString &text);
     void drag(const QString &text);

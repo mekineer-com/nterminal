@@ -13,7 +13,6 @@
 #include <QScrollBar>
 #include <QRegularExpression>
 #include <QFile>
-#include <QFileInfo>
 #include <QPointer>
 #include <QToolTip>
 #include <QMimeData>
@@ -114,9 +113,7 @@ void clearInputPass(TermWidgetImpl *impl)
 
 bool ComposeInput::isActive()
 {
-    static const bool active = qEnvironmentVariableIsSet("NTERMINAL_COMPOSE")
-        ? qEnvironmentVariableIntValue("NTERMINAL_COMPOSE") == 1
-        : QCoreApplication::applicationName().contains(QStringLiteral("nterminal"), Qt::CaseInsensitive);
+    static const bool active = qEnvironmentVariableIntValue("NTERMINAL_COMPOSE") == 1;
     return active;
 }
 
@@ -147,7 +144,7 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
 
     m_editor->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_editor, &QPlainTextEdit::customContextMenuRequested, this, [this](const QPoint &pos) {
-        QMenu *menu = m_editor->createStandardContextMenu();
+        QPointer<QMenu> menu = m_editor->createStandardContextMenu();
         for (auto *action : menu->actions())
             action->setText(action->text().section(QLatin1Char('\t'), 0, 0));
         auto *separator = menu->insertSeparator(menu->actions().first());
@@ -193,10 +190,21 @@ void ComposeInput::addEditorActions(QMenu *menu)
     auto *before = menu->actions().first();
     menu->insertAction(before, menu->addAction(tr("Help"), this, &ComposeInput::helpRequested));
 
-    QPointer<TermWidgetImpl> target = currentImpl();
-    const int foreground = target ? target->getForegroundProcessId() : -1;
-    auto *interrupt = menu->addAction(tr("Interrupt (Break)"), this, [this, target, foreground]() {
-        if (!target || target != currentImpl() || foreground != target->getForegroundProcessId() || m_submitInProgress)
+    addInterrupt(menu, currentImpl(), before);
+    auto *keys = menu->addAction(tr("Terminal keys"));
+    keys->setCheckable(true);
+    keys->setChecked(Properties::Instance()->terminalKeys);
+    connect(keys, &QAction::triggered, this, [](bool checked) { Properties::Instance()->setTerminalKeys(checked); });
+    menu->insertAction(before, keys);
+}
+
+void ComposeInput::addInterrupt(QMenu *menu, TermWidgetImpl *term, QAction *before)
+{
+    auto *compose = term ? term->window()->findChild<ComposeInput *>() : nullptr;
+    if (!compose) return;
+    // Target the pane, not the individual command that was running when the menu opened.
+    auto *interrupt = menu->addAction(tr("Interrupt (Break)"), compose, [compose, target = QPointer<TermWidgetImpl>(term)]() {
+        if (!target || target != compose->currentImpl() || compose->m_submitInProgress)
             return;
         // A second Ctrl+C can exit an agent. Esc requests cancellation instead.
         if (detectCli(target) != Cli::Unknown)
@@ -210,13 +218,8 @@ void ComposeInput::addEditorActions(QMenu *menu)
                 target->sendText(QStringLiteral("\x03"));
         }
     });
-    interrupt->setEnabled(foreground > 0 && !m_submitInProgress);
-    menu->insertAction(before, interrupt);
-    auto *keys = menu->addAction(tr("Terminal keys"));
-    keys->setCheckable(true);
-    keys->setChecked(Properties::Instance()->terminalKeys);
-    connect(keys, &QAction::triggered, this, [](bool checked) { Properties::Instance()->setTerminalKeys(checked); });
-    menu->insertAction(before, keys);
+    interrupt->setEnabled(!compose->m_submitInProgress);
+    if (before) menu->insertAction(before, interrupt);
 }
 
 TermWidgetImpl *ComposeInput::currentImpl()
@@ -357,7 +360,7 @@ ComposeInput::Cli ComposeInput::detectCli(TermWidgetImpl *impl)
     else if (name != "codex" && name != "claude" && name != "claude.exe")
     {
         // Native CLIs may replace argv[0] with a process title.
-        name = QFile::encodeName(QFileInfo(QFile::symLinkTarget(proc + QStringLiteral("exe"))).fileName());
+        name = executableName(proc);
     }
     if (name == "codex") return Cli::Codex;
     if (name == "claude" || name == "claude.exe") return Cli::Claude;
@@ -430,13 +433,25 @@ void ComposeInput::send()
     if (cli == Cli::Codex)
         impl->bracketPaste(text, true); // Explicit paste completion clears Codex's burst Enter suppression.
 
+    // An agent can exit to a shell between clearing the prompt, pasting and Enter.
+    const int group = impl->getForegroundProcessId();
+    impl->appSelection.forgetRange();
+    const auto sameJob = [target = QPointer<TermWidgetImpl>(impl), group, cli]() {
+        return target && target->getForegroundProcessId() == group && detectCli(target) == cli;
+    };
     m_submitInProgress = true;
-    QPointer<TermWidgetImpl> target(impl);
-    auto submit = [this, target, text, cli]() {
-        if (!target) { m_submitInProgress = false; return; }
-        target->sendText(text);
-        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, target]() {
-            if (target) target->sendText(QString(QLatin1Char('\r')));
+    if (!cursor.hasSelection()) cursor.select(QTextCursor::Document);
+    cursor.removeSelectedText();
+    const auto cancel = [this, revision = m_editor->document()->revision()]() {
+        if (m_editor->document()->revision() == revision) m_editor->undo();
+        m_submitInProgress = false;
+    };
+    const auto submit = [this, impl, sameJob, cancel, text, cli]() {
+        if (!sameJob()) return cancel();
+        impl->sendText(text);
+        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, impl, sameJob, cancel]() {
+            if (!sameJob()) return cancel();
+            impl->sendText(QString(QLatin1Char('\r')));
             m_submitInProgress = false;
         });
     };
@@ -447,7 +462,7 @@ void ComposeInput::send()
         // Claude batches bursts. Give each clear pass time to edit a line.
         constexpr int intervalMs = 25;
         for (int i = 0; i < passes; ++i)
-            QTimer::singleShot(i * intervalMs, this, [target]() { if (target) clearInputPass(target); });
+            QTimer::singleShot(i * intervalMs, this, [impl, sameJob]() { if (sameJob()) clearInputPass(impl); });
         QTimer::singleShot(passes * intervalMs, this, submit);
     }
     else
@@ -456,10 +471,6 @@ void ComposeInput::send()
         submit();
     }
 
-    if (cursor.hasSelection())
-        cursor.removeSelectedText();
-    else
-        m_editor->clear();
     updateHeight();
 
     if (m_rawMode)
@@ -474,9 +485,10 @@ void ComposeInput::send()
 
 void ComposeInput::transferToTerminal()
 {
-    if (m_editor == nullptr || m_submitInProgress) return;
+    if (m_editor == nullptr || m_rawMode || m_submitInProgress) return;
 
-    QString text = m_editor->textCursor().selection().toPlainText();
+    QTextCursor cursor = m_editor->textCursor();
+    QString text = cursor.selection().toPlainText();
     if (text.isEmpty())
     {
         focusTerminal();
@@ -486,7 +498,8 @@ void ComposeInput::transferToTerminal()
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
 
-    if (!impl->bracketPaste(text, detectCli(impl) == Cli::Claude))
+    const auto cli = detectCli(impl);
+    if (!impl->bracketPaste(text, cli == Cli::Claude))
     {
         // A whole-line selection includes its final newline; don't send it as Enter.
         if (text.endsWith(QLatin1Char('\n'))) text.chop(1);
@@ -496,7 +509,10 @@ void ComposeInput::transferToTerminal()
             return;
         }
     }
+    if (cli == Cli::Codex) impl->appSelection.forgetRange();
     impl->sendText(text);
+    cursor.clearSelection();
+    m_editor->setTextCursor(cursor);
     focusTerminal();
 }
 
@@ -522,6 +538,7 @@ void ComposeInput::transferFromTerminal()
         return;
     }
     insertSelection(source);
+    impl->clearSelection();
 }
 
 void ComposeInput::insertSelection(QString source)
