@@ -76,7 +76,7 @@ stty susp ^]
 |---|---|
 | `Ctrl+Enter` | From the editor, replace the current terminal input with the selection (or the whole draft) and submit. Unselected text stays in the editor. |
 | `Ctrl+Numpad Enter` | Same as above |
-| `Ctrl+Shift+Up` | Insert the selection (or the whole draft) at the terminal cursor without submitting. In programs without bracketed paste, one line transfers without its final newline; multiple lines stay in the editor. |
+| `Ctrl+Shift+Up` | Move focus to the terminal. If text is selected in the editor, insert it at the terminal cursor without submitting. Use `Ctrl+A` first to insert the whole draft. In programs without bracketed paste, one line transfers without its final newline; multiple lines stay in the editor. |
 | `Ctrl+Shift+Down` | Pull terminal selection into editor |
 | `F6` | Toggle compose/raw mode |
 

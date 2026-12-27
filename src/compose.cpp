@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <QTextOption>
 #include <QTextDocument>
+#include <QTextDocumentFragment>
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include <QKeyEvent>
@@ -411,8 +412,7 @@ void ComposeInput::transferToTerminal()
 {
     if (m_editor == nullptr || m_submitInProgress) return;
 
-    const QTextCursor cursor = m_editor->textCursor();
-    QString text = composeTransferText(cursor);
+    QString text = m_editor->textCursor().selection().toPlainText();
     if (text.isEmpty())
     {
         focusTerminal();

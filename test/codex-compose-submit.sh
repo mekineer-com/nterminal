@@ -129,7 +129,8 @@ else:
     cli, mode = case.split()
     supported = cli in ('Claude', 'Sandbox') or mode == 'on'
     transfer = paste if supported else lambda s: s
-    want = transfer(b'one\ntwo\n') + transfer(b'one\n') if supported else b'one'
+    want = b'x'
+    want += transfer(b'one\ntwo\n') + transfer(b'one\n') if supported else b'one'
     want += clear + (paste(b'one') if cli in ('Codex', 'Wrapper') else b'one') + b'\r'
     want += transfer(b'two')
 got = (root / 'received').read_bytes()
@@ -166,6 +167,8 @@ for case in 'Wrapper off' 'shell off' 'Codex off' 'Claude off' 'plain off' 'plai
     fi
     printf 'one\ntwo\n' > "$tmp/payload"
     paste_file "$tmp/payload"
+    # Without a selection only the following keystroke should reach the terminal.
+    xdotool key ctrl+shift+Up x ctrl+shift+Down ctrl+a
     xdotool key ctrl+shift+Up ctrl+shift+Down ctrl+Home shift+Down
     xdotool key ctrl+shift+Up ctrl+shift+Down ctrl+Home shift+Down
     # Select the remaining single line so even a mode-off child could receive it.
@@ -183,7 +186,7 @@ drag_rows() {
 start python3 "$tmp/record.py" "$tmp" on rows
 xdotool keydown ctrl
 drag_rows
-xdotool keyup ctrl key ctrl+shift+Down ctrl+shift+Up
+xdotool keyup ctrl key ctrl+shift+Down ctrl+a ctrl+shift+Up
 check 'Ctrl-drag'
 
 # Shift selects terminal text. Dragging it to the editor should need no modifier.
@@ -196,8 +199,8 @@ height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
 xdotool mousemove --window "$window" 75 130 mousedown 1 sleep 0.1 \
     mousemove --window "$window" 110 130 sleep 0.1 \
     mousemove --window "$window" 120 "$((height-15))" sleep 0.1 \
-    mousemove --window "$window" 135 "$((height-15))" sleep 0.1 mouseup 1
-xdotool key ctrl+shift+Up
+    mousemove --window "$window" 135 "$((height-15))" sleep 0.1 mouseup 1 sleep .1 click 1
+xdotool key ctrl+a ctrl+shift+Up
 check 'fullscreen drag'
 
 stop_app
@@ -248,7 +251,7 @@ for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-r
         xdotool mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
             mousemove --window "$window" 120 155 sleep 0.2 \
             mousemove --window "$window" 130 "$((height-15))" sleep 0.1 \
-            mousemove --window "$window" 155 "$((height-15))" sleep 0.1 mouseup 1
+            mousemove --window "$window" 155 "$((height-15))" sleep 0.1 mouseup 1 sleep .1 click 1
     else
         case "$action" in
             scroll-transfer) xdotool click 4 ;;
@@ -256,7 +259,7 @@ for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-r
         esac
         xdotool key ctrl+shift+Down
     fi
-    xdotool sleep 0.2 key ctrl+shift+Up
+    xdotool sleep 0.2 key ctrl+a ctrl+shift+Up
     check "$action"
 done
 
@@ -267,7 +270,7 @@ xdotool key ctrl+c
 highlight 130
 xdotool key ctrl+shift+Down
 rm "$tmp/delay"
-xdotool sleep .2 key ctrl+shift+Up sleep .2
+xdotool sleep .2 key ctrl+a ctrl+shift+Up sleep .2
 if grep -q 'unwrapped quote' "$tmp/received"; then
     echo 'FAIL: delayed Copy inserted the old selection' >&2
     exit 1
@@ -285,7 +288,7 @@ check 'no reply'
 start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse
 echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
 xdotool key ctrl+shift+Down type draft
-xdotool key ctrl+shift+Up
+xdotool key ctrl+a ctrl+shift+Up
 check 'empty transfer'
 
 start python3 "$tmp/record.py" "$tmp" on
@@ -293,7 +296,7 @@ xdotool key ctrl+shift+Down type keep
 xdotool key F6
 drag_rows
 xdotool key ctrl+shift+Down type raw
-xdotool key ctrl+shift+Up
+xdotool key F6 ctrl+a ctrl+shift+Up
 check 'blank selection'
 
 export NTERMINAL_COMPOSE=0

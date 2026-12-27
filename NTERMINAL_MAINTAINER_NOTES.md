@@ -1,6 +1,6 @@
 # NTerminal Maintainer Notes
 
-Last updated: 2026-12-06
+Last updated: 2026-12-27
 
 Audience: maintainers and contributors.
 
@@ -49,7 +49,7 @@ Enabled with `NTERMINAL_COMPOSE=1`.
 What users expect:
 - Enter inserts newline.
 - Ctrl+Enter submits the selection or, if there is none, the whole draft.
-- Ctrl+Shift+Up inserts the same choice at the terminal cursor without clearing or submitting.
+- Ctrl+Shift+Up inserts only the selection at the terminal cursor without clearing or submitting. With no selection it only moves focus to the terminal.
 - Ctrl+Shift+Down pulls selected terminal text into editor.
 - F6 toggles raw mode.
 
