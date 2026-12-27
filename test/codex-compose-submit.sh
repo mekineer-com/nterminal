@@ -115,6 +115,8 @@ elif case == 'no reply':
     assert got.endswith(b'\x1b[99;6u'), repr(got)
     print('PASS', case)
     sys.exit()
+elif case == 'empty transfer':
+    want = b'\x1b[99;6u' + paste(b'draft')
 elif case in ('Ctrl-drag', 'fullscreen drag'):
     copied = (root / 'primary').read_bytes()
     assert b'alpha beta' in copied and b'\n' not in copied, repr(copied)
@@ -206,8 +208,9 @@ highlight() {
 }
 # The first drag belongs to the app. The second asks it for clean text.
 awk 'BEGIN {for (i=0; i<30; i++) printf "unwrapped quote "}' > "$tmp/quote"
-for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-reselect copy; do
-    if test "$action" = codex-menu; then
+for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-reselect \
+    word-menu line-copy wheel-copy extend-copy copy; do
+    if test "$action" = codex-menu || test "$action" = word-menu; then
         start python3 "$tmp/codex" "$tmp" on mouse rows blue
     else
         start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
@@ -215,15 +218,22 @@ for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-r
     # Starting an app selection outside a previous Shift selection must replace it.
     xdotool keydown shift mousemove --window "$window" 16 99 mousedown 1 sleep 0.1 \
         mousemove --window "$window" 160 99 sleep 0.1 mouseup 1 keyup shift
-    highlight 130
+    case "$action" in
+        word-menu) xdotool mousemove --window "$window" 85 130 click --repeat 2 --delay 85 1 ;;
+        line-copy) xdotool mousemove --window "$window" 85 130 click --repeat 3 --delay 85 1 ;;
+        wheel-copy) xdotool mousemove --window "$window" 15 130 mousedown 1 \
+            mousemove --window "$window" 50 130 click 4 mousemove --window "$window" 245 190 mouseup 1 ;;
+        extend-copy) highlight 130; xdotool key shift+Right ;;
+        *) highlight 130 ;;
+    esac
     sleep .3
     case "$action" in
-        menu|codex-menu|scroll-copy|copy)
+        *menu|*copy)
             echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
             case "$action" in
-                menu|codex-menu) xdotool click 3 sleep .2 mousemove_relative 65 14 sleep .1 click 1 ;;
+                *menu) xdotool click 3 sleep .2 mousemove_relative 65 14 sleep .1 click 1 ;;
                 scroll-copy) xdotool click 4 click 5 key ctrl+c ;;
-                copy) xdotool key ctrl+c ;;
+                *copy) xdotool key ctrl+c ;;
             esac
             sleep .2
             # Codex handles a forwarded right-click as Copy before the menu opens.
@@ -271,6 +281,12 @@ highlight 130
 xdotool sleep 0.3 mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
     mousemove --window "$window" 120 155 sleep 1 mouseup 1
 check 'no reply'
+
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse
+echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+xdotool key ctrl+shift+Down type draft
+xdotool key ctrl+shift+Up
+check 'empty transfer'
 
 start python3 "$tmp/record.py" "$tmp" on
 xdotool key ctrl+shift+Down type keep

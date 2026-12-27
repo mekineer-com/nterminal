@@ -56,13 +56,20 @@ void AppSelection::cancel()
     pending = {};
 }
 
+static ComposeInput::Cli selectionApp(TermWidgetImpl *term)
+{
+    if (!Properties::Instance()->appSelection || !term->mouseReportingEnabled()
+        || !term->selectedTextForCopy().isEmpty())
+        return ComposeInput::Cli::Unknown;
+    return ComposeInput::detectCli(term);
+}
+
 bool AppSelection::eventFilter(QObject *view, QEvent *event)
 {
     switch (event->type())
     {
     case QEvent::Wheel:
-        // The app can still copy its selection, but its old cells are no longer drag targets.
-        first = -1;
+        first = last = -1;
         return false;
     case QEvent::KeyPress:
         if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Control
@@ -85,7 +92,8 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
     auto *mouse = static_cast<QMouseEvent *>(event);
     // Qt opens our context menu. Forwarding the same click can make Codex
     // copy and clear its selection before the user chooses Copy Selection.
-    if (mouse->button() == Qt::RightButton && last >= 0) return true;
+    if (mouse->button() == Qt::RightButton && selectionApp(term) != ComposeInput::Cli::Unknown)
+        return true;
     if (event->type() == QEvent::MouseButtonPress)
     {
         pickingUp = false;
@@ -97,11 +105,11 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
             return false;
         }
 
-        press = mouse->position();
         const int pid = term->getForegroundProcessId();
         if (first >= 0 && last >= 0 && pid == foreground
             && cell >= qMin(first, last) && cell <= qMax(first, last))
         {
+            press = mouse->position();
             pickingUp = true;
             return true;
         }
@@ -144,12 +152,12 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
 
 bool AppSelection::copy(std::function<void(const QString &)> receive)
 {
-    if (last < 0 || timeout.isActive() || !Properties::Instance()->appSelection || foreground != term->getForegroundProcessId()
-        || term->reportedMouseCell(press) < 0 || !term->selectedTextForCopy().isEmpty())
-        return false;
-
-    const auto cli = ComposeInput::detectCli(term);
+    if (timeout.isActive()) return false;
+    const int pid = term->getForegroundProcessId();
+    if (pid <= 0 || (pickingUp && pid != foreground)) return false;
+    const auto cli = selectionApp(term);
     if (cli == ComposeInput::Cli::Unknown) return false;
+    foreground = pid;
     first = last = -1;
     timeout.start(750);
 #if defined(HAVE_XCB_RES) && QT_CONFIG(xcb)

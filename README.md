@@ -89,8 +89,10 @@ When Claude Code or Codex is running in fullscreen mode, drag to highlight text.
 Then drag the highlight into another terminal, press `Ctrl+Shift+Down` to insert
 it in the editor, or use **Copy Selection** to copy it. All three ask the app
 to copy the original text to the clipboard, without extra line breaks or quote bars.
-After scrolling, you can still copy a highlight or send it to the editor.
-To drag it, highlight it again at its new position.
+
+Copy and `Ctrl+Shift+Down` also work after double-clicking a word, triple-clicking
+a line, scrolling, or adjusting the highlight with the keyboard. To drag that
+text elsewhere, first drag across it to highlight it again.
 
 To select the text as displayed, hold **Shift** while highlighting and release
 it before dragging. Grok Build requires this method. In a shell or Codex
