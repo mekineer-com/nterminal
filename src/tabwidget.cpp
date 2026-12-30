@@ -22,6 +22,7 @@
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QColorDialog>
 #include <QMouseEvent>
 #include <QMenu>
@@ -156,11 +157,11 @@ void TabWidget::splitVertically()
 void TabWidget::splitCollapse()
 {
     auto win = findParent<MainWindow>(this);
-    auto *holder = terminalHolder();
+    QPointer<TermWidgetHolder> holder = terminalHolder();
     if (holder == nullptr)
         return;
 
-    auto *term = holder->currentTerminal();
+    QPointer<TermWidget> term = holder->currentTerminal();
     auto *impl = term ? term->impl() : nullptr;
 
     if (Properties::Instance()->askOnExit)
@@ -177,6 +178,7 @@ void TabWidget::splitCollapse()
         }
     }
 
+    if (!holder || !term) return;
     holder->splitCollapse(term);
     if (win != nullptr)
         win->updateDisabledActions();
@@ -185,12 +187,15 @@ void TabWidget::splitCollapse()
 void TabWidget::copySelection()
 {
     auto *focus = window()->focusWidget();
-    if (auto *editor = qobject_cast<QPlainTextEdit *>(focus))
+    if (auto *editor = qobject_cast<QPlainTextEdit *>(focus); editor && editor->textCursor().hasSelection())
         editor->copy();
-    else if (auto *line = qobject_cast<QLineEdit *>(focus))
+    else if (auto *line = qobject_cast<QLineEdit *>(focus); line && line->hasSelectedText())
         line->copy();
-    else if (auto *term = findParent<TermWidgetImpl>(focus); term && term->focusProxy() == focus)
-        term->copySelection();
+    else if (auto *holder = terminalHolder())
+    {
+        if (auto *term = holder->currentTerminal())
+            term->impl()->copySelection();
+    }
 }
 
 static void pasteIntoFocus(QWidget *focus, QClipboard::Mode mode)
@@ -309,12 +314,13 @@ void TabWidget::onTermTitleChanged(const QString& title, const QString& icon)
 
 void TabWidget::renameSession(int index)
 {
+    QPointer<QWidget> tab = widget(index);
     bool ok = false;
     QString previous_text = tabText(index);
     QString text = QInputDialog::getText(this, tr("Tab name"),
                                         tr("New tab name:"), QLineEdit::Normal,
                                         previous_text, &ok).simplified();
-    if(ok)
+    if (ok && tab && (index = indexOf(tab)) >= 0)
     {
         const QVariant system_title = widget(index)->property(TAB_SYSTEM_TITLE_PROPERTY);
         if (system_title.isValid()) /* Do we already have a custom title ? */
@@ -360,10 +366,11 @@ void TabWidget::renameCurrentSession()
 
 void TabWidget::setTitleColor(int index)
 {
+    QPointer<QWidget> tab = widget(index);
     QColor current = tabBar()->tabTextColor(index);
     QColor color = QColorDialog::getColor(current, this, tr("Select new tab title color"));
 
-    if (color.isValid())
+    if (color.isValid() && tab && (index = indexOf(tab)) >= 0)
         tabBar()->setTabTextColor(index, color);
 }
 
@@ -377,16 +384,20 @@ void TabWidget::contextMenuEvent(QContextMenuEvent *event)
         return;
     }
 
-    QMenu menu(this);
+    QPointer<QWidget> tab = widget(tabIndex);
+    QPointer<QMenu> menu = new QMenu(this);
     QMap< QString, QAction * > actions = findParent<MainWindow>(this)->leaseActions();
 
-    QAction *close = menu.addAction(QIcon::fromTheme(QStringLiteral("document-close")), tr("Close session"));
-    QAction *rename = menu.addAction(actions[QLatin1String(RENAME_SESSION)]->text());
-    QAction *changeColor = menu.addAction(QIcon::fromTheme(QStringLiteral("color-management")), tr("Change title color"));
+    QAction *close = menu->addAction(QIcon::fromTheme(QStringLiteral("document-close")), tr("Close session"));
+    QAction *rename = menu->addAction(actions[QLatin1String(RENAME_SESSION)]->text());
+    QAction *changeColor = menu->addAction(QIcon::fromTheme(QStringLiteral("color-management")), tr("Change title color"));
     rename->setShortcut(actions[QLatin1String(RENAME_SESSION)]->shortcut());
     rename->blockSignals(true);
 
-    QAction *action = menu.exec(event->globalPos());
+    QAction *action = menu->exec(event->globalPos());
+    if (!menu) return;
+    menu->deleteLater();
+    if (!tab || (tabIndex = indexOf(tab)) < 0) return;
     if (action == close) {
         emit tabCloseRequested(tabIndex);
     } else if (action == rename) {
@@ -465,34 +476,32 @@ void TabWidget::removeTab(int index, bool prompt)
     if (index < 0 || index >= count())
         return;
 
+    if (count() > 1 && prompt && Properties::Instance()->askOnExit)
+    {
+        QPointer<TermWidgetHolder> tab = qobject_cast<TermWidgetHolder*>(widget(index));
+        if (tab && tab->hasRunningProcess()
+            && !findParent<MainWindow>(this)->closePrompt(tr("Close tab"), tr("Are you sure you want to close this tab?")))
+            return;
+        if (!tab || (index = indexOf(tab)) < 0) return;
+    }
+
     if (count() > 1)
     {
-        if (prompt && Properties::Instance()->askOnExit)
-        {
-            if (TermWidgetHolder* term = qobject_cast<TermWidgetHolder*>(widget(index)))
-            {
-                if (term->hasRunningProcess())
-                {
-                    if (!findParent<MainWindow>(this)->closePrompt(tr("Close tab"), tr("Are you sure you want to close this tab?")))
-                    {
-                        return;
-                    }
-                }
-            }
-        }
-
         setUpdatesEnabled(false);
 
         QWidget * w = widget(index);
+        auto *focus = window()->focusWidget();
+        const bool hadFocus = w->isAncestorOf(focus);
+        if (hadFocus)
+            focus->clearFocus(); // Don't let hiding the tab pick a pane by tab order.
         mHistory.removeAll(w);
         QTabWidget::removeTab(index);
         w->deleteLater();
 
         updateTabIndices();
-        int current = currentIndex();
-        if (current >= 0 )
+        if (hadFocus)
         {
-            if (auto *holder = qobject_cast<TermWidgetHolder*>(widget(current)))
+            if (auto *holder = terminalHolder())
                 holder->setInitialFocus();
         }
     // Keep numbering monotonic so user-renamed tabs are never rewritten.

@@ -33,7 +33,7 @@ public:
     void addEditorActions(QMenu *) {}
     QPlainTextEdit *m_editor = new ComposeEditor(nullptr, [this](const QString &text) {
         return normalizeSelection(text);
-    });
+    }, [] {});
     ComposeInput() {
 '''+menu.group()+r'''
     }

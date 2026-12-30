@@ -650,6 +650,7 @@ void MainWindow::toggleBookmarks()
 bool MainWindow::closePrompt(const QString &title, const QString &text)
 {
     QDialog * dia = new QDialog(this);
+    dia->setAttribute(Qt::WA_DeleteOnClose);
     dia->setObjectName(QStringLiteral("exitDialog"));
     dia->setWindowTitle(title);
 
@@ -666,9 +667,7 @@ bool MainWindow::closePrompt(const QString &title, const QString &text)
     lay->addWidget(buttonBox);
     dia->setLayout(lay);
 
-    bool res(dia->exec() == QDialog::Accepted);
-    dia->deleteLater();
-    return res;
+    return dia->exec() == QDialog::Accepted;
 }
 
 void MainWindow::closeEvent(QCloseEvent *ev)
@@ -755,9 +754,10 @@ void MainWindow::showHelp(bool about)
 
 void MainWindow::actProperties_triggered()
 {
-    PropertiesDialog p(this);
-    connect(&p, &PropertiesDialog::propertiesChanged, this, &MainWindow::propertiesChanged);
-    p.exec();
+    auto *dialog = new PropertiesDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &PropertiesDialog::propertiesChanged, this, &MainWindow::propertiesChanged);
+    dialog->open();
 }
 
 void MainWindow::propertiesChanged()

@@ -43,6 +43,7 @@ with (root / 'received').open('ab', buffering=0) as log:
     (root / 'ready').write_text('ready')
     while chunk := os.read(0, 65536):
         if 'exit-early' in sys.argv[3:]:
+            time.sleep(.06)
             break
         log.write(chunk)
         if 'x11' in sys.argv[3:] and b'\x1b[2;5~' in chunk:
@@ -51,7 +52,7 @@ with (root / 'received').open('ab', buffering=0) as log:
         copy_key = b'\x1b[2;5~' if sys.argv[0].endswith('/codex') else b'\x1b[99;6u'
         auto = 'autocopy' in sys.argv[3:] and chunk.endswith(b'm')
         selected |= auto
-        if auto or (copy_key in chunk and ('blue' in sys.argv[3:] or selected)):
+        if auto or (copy_key in chunk and ('blue' in sys.argv[3:] or selected or (root / 'blue').exists())):
             while (root / 'delay').exists():
                 time.sleep(.01)
             payload = base64.b64encode((root / 'quote').read_bytes())
@@ -109,6 +110,8 @@ def paste(text):
     return b'\x1b[200~' + text + b'\x1b[201~'
 if case == 'long Codex submit':
     want = clear + paste((root / 'payload').read_bytes()) + b'\r'
+elif case == 'multiline Claude submit':
+    want = clear + b'first\x1b[13;2umiddle\x1b[13;2ulast\r'
 elif case == 'compose disabled':
     want = b'raw'
 elif case in ('drag', 'edge-drag', 'transfer', 'scroll-transfer', 'scroll-reselect'):
@@ -119,9 +122,7 @@ elif case in ('drag', 'edge-drag', 'transfer', 'scroll-transfer', 'scroll-resele
         assert b'\x1b[<64;' in reports, reports
     if case == 'scroll-reselect':
         assert reports.count(b'\x1b[<0;') == 4, reports  # Two press/release pairs
-    if case == 'edge-drag':
-        assert reports.count(b'\x1b[<0;') == 2, reports  # Edge scrolling can add motion after release.
-    elif case != 'scroll-transfer':
+    if case != 'scroll-transfer':
         assert reports.endswith(b'm'), reports
     assert sep and tail == paste((root / 'quote').read_bytes()), repr(tail)
     print('PASS', case)
@@ -179,12 +180,21 @@ editor_menu() {
 
 # Close the last terminal while a popup is still open.
 ulimit -c 0
-for popup in editor help terminal; do
+for popup in editor help terminal tab preferences paste; do
+    if test "$popup" = paste; then
+        printf '[General]\nConfirmMultilinePaste=true\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
+    fi
     start /bin/sh -c 'echo ready > "$1/ready"; while ! test -f "$1/finish"; do sleep .05; done' sh "$tmp"
     case "$popup" in
         editor) editor_menu ;;
         help) editor_menu; xdotool key Down Return sleep .2 ;;
         terminal) xdotool mousemove --window "$window" 45 144 click 3 sleep .12 ;;
+        tab) xdotool mousemove --window "$window" 60 40 click 3 sleep .2 ;;
+        preferences) xdotool mousemove --window "$window" 45 144 click 3 sleep .2 key Up Return sleep .4
+            xdotool search --onlyvisible --name 'Terminal settings' >/dev/null ;;
+        paste) printf 'one\ntwo' | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+            xdotool key ctrl+shift+Up ctrl+shift+v sleep .2
+            xdotool search --onlyvisible --name 'Paste multiline text' >/dev/null ;;
     esac
     touch "$tmp/finish"
     for attempt in $(seq 1 40); do kill -0 "$app" 2>/dev/null || break; sleep .1; done
@@ -193,16 +203,86 @@ for popup in editor help terminal; do
     rm "$tmp/finish"
     echo "PASS exit with $popup open"
 done
+rm -f "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
+
+# A background tab ending must not route subsequent draft keystrokes to a program.
+start python3 "$tmp/record.py" "$tmp" off
+xdotool key ctrl+shift+t sleep .5 mousemove --window "$window" 200 200 click 1
+xdotool type "while ! test -f $tmp/finish; do sleep .05; done; echo done >$tmp/closing; exit"
+xdotool key Return sleep .2 key ctrl+Prior sleep .2 key ctrl+shift+Down type draft
+touch "$tmp/finish"
+wait_file "$tmp/closing"
+xdotool sleep .5 type text
+xdotool key ctrl+a ctrl+c
+test ! -s "$tmp/received" && test "$(xclip -selection clipboard -o)" = drafttext || exit 1
+rm "$tmp/finish"
+echo 'PASS background tab exit keeps editor focus'
+
+# The first command can still be running when the last line needs Enter.
+start /bin/sh -c 'cd "$1"; echo ready >ready; exec /bin/sh -i' sh "$tmp"
+printf 'sleep 1\necho done >last\n' > "$tmp/payload"
+xdotool key ctrl+shift+Down
+paste_file "$tmp/payload"
+xdotool key ctrl+Return
+wait_file "$tmp/last"
+echo 'PASS multiline shell submit'
+
+# A program launched with -e can give the terminal to a different job.
+cat > "$tmp/handoff.py" <<'PY'
+import os, signal, time, tty
+from pathlib import Path
+tty.setraw(0)
+Path('ready').write_text('ready')
+data = b''
+while not data.endswith(b'last'):
+    data += os.read(0, 4096)
+if os.fork():
+    os.wait()
+else:
+    os.setpgrp()
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    os.tcsetpgrp(0, os.getpid())
+    Path('replacement').write_text('ready')
+    Path('stray').write_bytes(os.read(0, 1))
+    time.sleep(1)
+PY
+start /bin/sh -c 'cd "$1"; exec python3 handoff.py' sh "$tmp"
+printf 'first\nlast' > "$tmp/payload"
+xdotool key ctrl+shift+Down
+paste_file "$tmp/payload"
+xdotool key ctrl+Return
+wait_file "$tmp/replacement"
+sleep .25
+test ! -s "$tmp/stray" || { echo 'FAIL: Enter reached a different program'; exit 1; }
+echo 'PASS multiline program handoff'
 
 # An agent may return to the shell during the delayed clear/paste/Enter sequence.
 # Another recorder takes its place, so even a regression cannot execute a draft.
 start /bin/sh -ic '"$1/claude.exe" "$1/record.py" "$1" off exit-early; exec python3 "$1/record.py" "$1" off' sh "$tmp"
 xdotool key ctrl+shift+Down type unsent
-xdotool key ctrl+Return sleep .6
+xdotool key ctrl+Return x sleep .6
 test ! -s "$tmp/received" || { echo 'FAIL: input reached the next job'; exit 1; }
 xdotool key ctrl+a ctrl+c
-test "$(xclip -selection clipboard -o)" = unsent || { echo 'FAIL: draft lost on exit'; exit 1; }
+test "$(xclip -selection clipboard -o)" = unsentx || { echo 'FAIL: draft lost on exit'; exit 1; }
 echo 'PASS agent exit during submit'
+
+# An unread draft must not leave literal line terminators for the next shell.
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on
+printf 'first\nmiddle\nlast' > "$tmp/payload"
+xdotool key ctrl+shift+Down
+paste_file "$tmp/payload"
+xdotool key ctrl+Return sleep .4
+check 'multiline Claude submit'
+
+start python3 "$tmp/record.py" "$tmp" on
+printf 'first\nrest' > "$tmp/payload"
+xdotool key ctrl+shift+Down
+paste_file "$tmp/payload"
+xdotool key ctrl+Home shift+Down keydown ctrl keydown Return sleep 1.2 keyup Return keyup ctrl sleep .2
+xdotool key ctrl+a ctrl+c
+test "$(xclip -selection clipboard -o)" = rest && ! grep -q rest "$tmp/received" || exit 1
+grep -q first "$tmp/received"
+echo 'PASS holding Submit leaves the unselected draft alone'
 
 start python3 "$tmp/record.py" "$tmp" on
 xdotool key ctrl+shift+Down type once
@@ -262,6 +342,21 @@ drag_rows() {
         mousemove --window "$window" 145 195 sleep 0.1 mouseup 1
     xclip -selection primary -o > "$tmp/primary"
 }
+start python3 "$tmp/record.py" "$tmp" on rows
+xdotool mousemove --window "$window" 15 130 mousedown 1 sleep .1 mousemove --window "$window" 240 130 sleep .1 mouseup 1
+xclip -selection primary -o > "$tmp/primary"
+height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
+xdotool mousemove --window "$window" 65 "$((height-12))" click 1 key ctrl+shift+c
+xclip -selection clipboard -o > "$tmp/copied"
+cmp "$tmp/primary" "$tmp/copied"
+xdotool key ctrl+shift+v ctrl+a
+printf stale | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+xdotool key ctrl+shift+c
+xclip -selection clipboard -o > "$tmp/copied"
+cmp "$tmp/primary" "$tmp/copied"
+test ! -s "$tmp/received"
+echo 'PASS Copy falls back to the terminal, Paste follows editor focus'
+
 start python3 "$tmp/record.py" "$tmp" on rows
 xdotool keydown ctrl
 drag_rows
@@ -377,6 +472,28 @@ xdotool sleep .1 key ctrl+shift+Down sleep .15 key ctrl+a ctrl+c
 xclip -selection clipboard -o > "$tmp/copied"
 cmp "$tmp/quote" "$tmp/copied" || { echo 'FAIL: new highlight transferred twice'; exit 1; }
 echo 'PASS auto-copy after empty transfer'
+
+# No reply to the first Down. The new request must survive the old timeout.
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows
+echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+xdotool key ctrl+shift+Down ctrl+shift+Up
+highlight 130
+touch "$tmp/blue"
+xdotool key ctrl+shift+Down sleep .9 key ctrl+a ctrl+c
+rm "$tmp/blue"
+xclip -selection clipboard -o > "$tmp/copied"
+cmp "$tmp/quote" "$tmp/copied"
+echo 'PASS retry after a new highlight'
+
+for leave in F6 ctrl+shift+Up; do
+    start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
+    touch "$tmp/delay"
+    xdotool key ctrl+shift+Down sleep .05 key "$leave"
+    rm "$tmp/delay"
+    xdotool sleep .15 type stillhere
+    grep -q stillhere "$tmp/received" || { echo "FAIL: late copy stole focus after $leave"; exit 1; }
+    echo "PASS late copy after $leave"
+done
 
 # If the app has no selection, it never responds. Don't leak a release
 # to an app that didn't receive the second press.

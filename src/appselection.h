@@ -12,6 +12,7 @@ class AppSelection : public QObject
 public:
     explicit AppSelection(TermWidgetImpl *terminal);
     bool copy(std::function<void(const QString &)> receive = {});
+    void cancelTransfer();
     void forgetRange();
 
 private:
@@ -27,6 +28,7 @@ private:
     QPointF press;
     bool pickingUp = false;
     bool clipboardOnly = false;
+    bool retry = false;
     QTimer timeout;
     QString output;
     std::function<void(const QString &)> pending;

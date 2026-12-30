@@ -36,8 +36,9 @@ namespace {
 class ComposeEditor : public QPlainTextEdit
 {
 public:
-    ComposeEditor(QWidget *parent, std::function<QString(const QString &)> cleanup)
-        : QPlainTextEdit(parent), m_cleanup(std::move(cleanup)) {}
+    ComposeEditor(QWidget *parent, std::function<QString(const QString &)> cleanup,
+                  std::function<void()> copySelection)
+        : QPlainTextEdit(parent), m_cleanup(std::move(cleanup)), m_copySelection(std::move(copySelection)) {}
 
 protected:
     bool event(QEvent *event) override
@@ -54,7 +55,7 @@ protected:
                 if (event->type() == QEvent::KeyPress)
                 {
                     if (key->key() == Qt::Key_Y) redo();
-                    if (key->key() == Qt::Key_C) copy();
+                    if (key->key() == Qt::Key_C) m_copySelection();
                     if (key->key() == Qt::Key_V) paste();
                 }
                 return true;
@@ -95,9 +96,20 @@ protected:
 
 private:
     std::function<QString(const QString &)> m_cleanup;
+    std::function<void()> m_copySelection;
     enum class Drop { None, Internal, External, Rejected };
     Drop m_drop = Drop::None;
 };
+
+bool isShell(int pid)
+{
+    // getShellPID() also names arbitrary programs launched with -e.
+    QFile comm(QStringLiteral("/proc/%1/comm").arg(pid));
+    if (!comm.open(QIODevice::ReadOnly)) return false;
+    const auto name = comm.readLine().trimmed();
+    return name == "sh" || name == "ash" || name == "bash" || name == "dash"
+        || name == "zsh" || name == "ksh" || name == "fish";
+}
 
 void clearInputPass(TermWidgetImpl *impl)
 {
@@ -129,11 +141,16 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
 
     m_editor = new ComposeEditor(container, [this](const QString &text) {
         return normalizeSelection(text);
-    });
+    }, [tabulator] { tabulator->copySelection(); });
     m_editor->setObjectName(QStringLiteral("composeInput"));
     m_editor->setFrameShape(QFrame::NoFrame);
     m_editor->setTabChangesFocus(false);
     m_editor->setUndoRedoEnabled(true);
+    connect(m_editor->document(), &QTextDocument::contentsChanged, this, [this] {
+        // Undo may already have put the draft back while delivery was pending.
+        if (m_submitInProgress && m_editor->document()->availableUndoSteps() < m_removalStep)
+            m_removalStep = 0;
+    });
     m_editor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_editor->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_editor->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
@@ -173,15 +190,12 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
         });
     }
 
-    auto *sendReturn = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return), m_editor);
-    sendReturn->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(sendReturn, &QShortcut::activated, this, &ComposeInput::send);
-    auto *sendEnter = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Enter), m_editor);
-    sendEnter->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(sendEnter, &QShortcut::activated, this, &ComposeInput::send);
+    auto *submit = new QShortcut(m_editor);
+    submit->setKeys({Qt::CTRL | Qt::Key_Return, Qt::CTRL | Qt::Key_Enter});
+    submit->setContext(Qt::WidgetWithChildrenShortcut);
+    submit->setAutoRepeat(false);
+    connect(submit, &QShortcut::activated, this, &ComposeInput::send);
 
-    updateHeight();
-    onHostLayoutChanged();
     setRawInputMode(false);
 }
 
@@ -294,6 +308,7 @@ void ComposeInput::focusTerminal()
 {
     if (TermWidgetImpl *impl = currentImpl())
     {
+        impl->appSelection.cancelTransfer();
         impl->setFocus(Qt::OtherFocusReason);
     }
 }
@@ -316,8 +331,6 @@ void ComposeInput::setRawInputMode(bool raw)
     else
     {
         updateHeight();
-        positionComposeEditor();
-        applyCurrentTerminalOffset();
         m_editor->setFocus(Qt::OtherFocusReason);
     }
 }
@@ -416,7 +429,8 @@ void ComposeInput::send()
     if (m_editor == nullptr || m_submitInProgress) return;
 
     QTextCursor cursor = m_editor->textCursor();
-    QString text = composeTransferText(cursor);
+    const QString draft = composeTransferText(cursor);
+    QString text = draft;
     // Enter supplies the last newline, including for a selection made with Shift+Down.
     if (text.endsWith(QStringLiteral("\r\n"))) text.chop(2);
     else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) text.chop(1);
@@ -432,26 +446,46 @@ void ComposeInput::send()
     const Cli cli = detectCli(impl);
     if (cli == Cli::Codex)
         impl->bracketPaste(text, true); // Explicit paste completion clears Codex's burst Enter suppression.
+    else if (cli == Cli::Claude)
+        // Shift+Enter inserts a line in Claude without leaving executable
+        // newlines in the PTY if the shell takes over before Claude reads it.
+        text.replace(QLatin1Char('\n'), QStringLiteral("\033[13;2u"));
 
     // An agent can exit to a shell between clearing the prompt, pasting and Enter.
     const int group = impl->getForegroundProcessId();
     impl->appSelection.forgetRange();
-    const auto sameJob = [target = QPointer<TermWidgetImpl>(impl), group, cli]() {
+    const QPointer<TermWidgetImpl> target(impl);
+    const auto sameJob = [target, group, cli]() {
         return target && target->getForegroundProcessId() == group && detectCli(target) == cli;
     };
     m_submitInProgress = true;
     if (!cursor.hasSelection()) cursor.select(QTextCursor::Document);
     cursor.removeSelectedText();
-    const auto cancel = [this, revision = m_editor->document()->revision()]() {
-        if (m_editor->document()->revision() == revision) m_editor->undo();
+    m_removalStep = m_editor->document()->availableUndoSteps();
+    // Track the gap even if typing continues before a cancelled submit returns.
+    cursor.setKeepPositionOnInsert(true);
+    const auto cancel = [this, cursor, draft, revision = m_editor->document()->revision()]() {
+        auto *doc = m_editor->document();
+        if (doc->revision() == revision)
+            m_editor->undo();
+        else if (m_removalStep)
+        {
+            QTextCursor restore(doc);
+            restore.setPosition(cursor.position());
+            restore.insertText(draft);
+        }
         m_submitInProgress = false;
     };
-    const auto submit = [this, impl, sameJob, cancel, text, cli]() {
+    // Only a multiline draft to the original shell can start its own foreground
+    // job before we send Enter. Never grant that exception to an agent.
+    const bool shellLines = cli == Cli::Unknown && text.contains(QLatin1Char('\n'))
+        && group == impl->getShellPID() && isShell(group);
+    const auto submit = [this, target, sameJob, cancel, text, cli, shellLines]() {
         if (!sameJob()) return cancel();
-        impl->sendText(text);
-        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, impl, sameJob, cancel]() {
-            if (!sameJob()) return cancel();
-            impl->sendText(QString(QLatin1Char('\r')));
+        target->sendText(text);
+        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, target, shellLines, sameJob, cancel]() {
+            if (!target || (!shellLines && !sameJob())) return cancel();
+            target->sendText(QString(QLatin1Char('\r')));
             m_submitInProgress = false;
         });
     };
@@ -472,15 +506,6 @@ void ComposeInput::send()
     }
 
     updateHeight();
-
-    if (m_rawMode)
-    {
-        focusTerminal();
-    }
-    else
-    {
-        m_editor->setFocus(Qt::OtherFocusReason);
-    }
 }
 
 void ComposeInput::transferToTerminal()
@@ -518,7 +543,7 @@ void ComposeInput::transferToTerminal()
 
 void ComposeInput::transferFromTerminal()
 {
-    if (m_editor == nullptr) return;
+    if (m_editor == nullptr || m_submitInProgress) return;
 
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
@@ -530,30 +555,28 @@ void ComposeInput::transferFromTerminal()
         const QTextCursor cursor = m_editor->textCursor();
         const int revision = m_editor->document()->revision();
         impl->appSelection.copy([self = QPointer<ComposeInput>(this), impl, cursor, revision](const QString &text) {
-            if (!self || self->currentImpl() != impl || self->m_editor->document()->revision() != revision
+            if (!self || self->m_submitInProgress || self->currentImpl() != impl || self->m_editor->document()->revision() != revision
                 || self->m_editor->textCursor() != cursor || self->m_editor->textCursor().anchor() != cursor.anchor())
                 return;
             self->insertSelection(text);
         });
         return;
     }
-    insertSelection(source);
-    impl->clearSelection();
+    if (insertSelection(source)) impl->clearSelection();
 }
 
-void ComposeInput::insertSelection(QString source)
+bool ComposeInput::insertSelection(QString source)
 {
     if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
     if (source.trimmed().isEmpty())
     {
         if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
-        return;
+        return false;
     }
 
     setRawInputMode(false);
-    m_editor->setFocus(Qt::OtherFocusReason);
     m_editor->insertPlainText(source);
-    QMetaObject::invokeMethod(this, &ComposeInput::updateHeight, Qt::QueuedConnection);
+    return true;
 }
 
 void ComposeInput::onHostLayoutChanged()
@@ -563,8 +586,10 @@ void ComposeInput::onHostLayoutChanged()
         return;
     }
 
+    const bool rewrap = m_container->width() != m_editor->width();
     positionComposeEditor();
-    applyCurrentTerminalOffset();
+    if (rewrap) updateHeight();
+    else applyCurrentTerminalOffset();
 }
 
 void ComposeInput::positionComposeEditor()

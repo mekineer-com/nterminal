@@ -88,9 +88,6 @@ TermWidgetImpl::TermWidgetImpl(TerminalConfig &cfg, QWidget * parent)
 
     setEnvironment(QStringList(QStringLiteral("TERM=%1").arg(Properties::Instance()->term)));
 
-    setMotionAfterPasting(Properties::Instance()->m_motionAfterPaste);
-    disableBracketedPasteMode(Properties::Instance()->m_disableBracketedPasteMode);
-
     setContextMenuPolicy(Qt::CustomContextMenu);
 
     if(Properties::Instance()->swapMouseButtons2and3)

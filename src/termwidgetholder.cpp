@@ -63,10 +63,8 @@ TermWidgetHolder::~TermWidgetHolder() = default;
 
 void TermWidgetHolder::setInitialFocus()
 {
-    QList<TermWidget*> list = findChildren<TermWidget*>();
-    TermWidget * w = list.count() == 0 ? 0 : list.at(0);
-    if (w)
-        w->setFocus(Qt::OtherFocusReason);
+    if (m_currentTerm)
+        m_currentTerm->setFocus(Qt::OtherFocusReason);
 }
 
 TermWidget* TermWidgetHolder::currentTerminal()
@@ -237,6 +235,9 @@ void TermWidgetHolder::splitCollapse(TermWidget * term)
     assert(parent);
     if (parent == nullptr)
         return;
+    const bool hadFocus = term->isAncestorOf(window()->focusWidget());
+    if (hadFocus)
+        setFocus(); // Keep focus in this tab through deletion, including the last pane.
     if (m_currentTerm == term)
     {
         m_currentTerm = nullptr;
@@ -244,8 +245,13 @@ void TermWidgetHolder::splitCollapse(TermWidget * term)
     term->setParent(nullptr);
     delete term;
 
-    QWidget *nextFocus = Q_NULLPTR;
+    if (parent->count() == 0)
+    {
+        emit finished();
+        return;
+    }
 
+    QWidget *sibling = parent->widget(0);
     // Collapse splitters containing a single element, excluding the top one.
     if (parent->count() == 1)
     {
@@ -253,45 +259,28 @@ void TermWidgetHolder::splitCollapse(TermWidget * term)
         if (uselessSplitterParent != Q_NULLPTR) {
             int idx = uselessSplitterParent->indexOf(parent);
             assert(idx != -1);
-            QWidget *singleHeir = parent->widget(0);
-            uselessSplitterParent->insertWidget(idx, singleHeir);
-            if (qobject_cast<TermWidget*>(singleHeir))
-            {
-                nextFocus = singleHeir;
-            }
-            else
-            {
-                nextFocus = singleHeir->findChild<TermWidget*>();
-            }
+            // Reparenting hides the subtree, which can move focus to another pane.
+            auto *focus = window()->focusWidget();
+            const bool restoreFocus = sibling->isAncestorOf(focus);
+            if (restoreFocus)
+                focus->clearFocus();
+            uselessSplitterParent->insertWidget(idx, sibling);
             parent->setParent(nullptr);
             delete parent;
-            // Make sure there's no access to the removed parent
             parent = uselessSplitterParent;
+            if (restoreFocus)
+                focus->setFocus(Qt::OtherFocusReason);
         }
     }
 
-    if (parent->count() > 0)
+    if (!m_currentTerm)
     {
-        QWidget *focusTarget = nextFocus != Q_NULLPTR ? nextFocus : parent->widget(0);
-        if (focusTarget != Q_NULLPTR)
-        {
-            focusTarget->setFocus(Qt::OtherFocusReason);
-            if (m_currentTerm == nullptr)
-            {
-                if (auto *targetTerm = qobject_cast<TermWidget*>(focusTarget))
-                {
-                    m_currentTerm = targetTerm;
-                }
-                else
-                {
-                    m_currentTerm = focusTarget->findChild<TermWidget*>();
-                }
-            }
-        }
-        parent->update();
+        auto *replacement = qobject_cast<TermWidget*>(sibling);
+        setCurrentTerminal(replacement ? replacement : sibling->findChild<TermWidget*>());
     }
-    else
-        emit finished();
+    if (hadFocus)
+        setInitialFocus();
+    parent->update();
 }
 
 TermWidget * TermWidgetHolder::split(TermWidget *term, Qt::Orientation orientation, TerminalConfig cfg)

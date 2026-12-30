@@ -59,6 +59,12 @@ void AppSelection::forgetRange()
     first = last = -1;
 }
 
+void AppSelection::cancelTransfer()
+{
+    pending = {};
+    retry = false;
+}
+
 static ComposeInput::Cli selectionApp(TermWidgetImpl *term)
 {
     if (!Properties::Instance()->appSelection || !term->mouseReportingEnabled())
@@ -72,21 +78,21 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
     // for an earlier empty transfer. An explicit clipboard Copy still stands.
     if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)
         && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
-        pending = {};
+        cancelTransfer();
 
     switch (event->type())
     {
-    case QEvent::Wheel:
-        forgetRange();
-        return false;
     case QEvent::KeyPress:
         if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Control
             || static_cast<QKeyEvent *>(event)->key() == Qt::Key_Shift)
             return false;
         [[fallthrough]];
+    case QEvent::Wheel:
     case QEvent::Resize:
     case QEvent::Hide:
     case QEvent::MouseButtonDblClick:
+        // If a pickup consumed the press, it must also consume its release.
+        cancelTransfer();
         forgetRange();
         return false;
     case QEvent::MouseButtonPress:
@@ -163,11 +169,21 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
 
 bool AppSelection::copy(std::function<void(const QString &)> receive)
 {
-    if (timeout.isActive() || !term->selectedTextForCopy().isEmpty()) return false;
+    if (!term->selectedTextForCopy().isEmpty()) return false;
     const int pid = term->getForegroundProcessId();
     if (pid <= 0 || (pickingUp && pid != foreground)) return false;
     const auto cli = selectionApp(term);
     if (cli == ComposeInput::Cli::Unknown) return false;
+    if (timeout.isActive())
+    {
+        // Replies carry no request ID. Drain an abandoned transfer before
+        // asking for the new highlight, or its old text could be inserted.
+        if (pending || clipboardOnly || retry || pid != foreground) return false;
+        retry = true;
+        pending = std::move(receive);
+        forgetRange();
+        return true;
+    }
     foreground = pid;
     forgetRange();
     clipboardOnly = !receive;
@@ -216,11 +232,21 @@ void AppSelection::receiveOutput(const QString &data)
 
 void AppSelection::deliver(const QString &text)
 {
+    // A delayed reply and Claude's auto-copy can arrive back-to-back.
+    // Wait out the original window before issuing the queued request.
+    output.clear();
+    if (retry && timeout.isActive()) return;
     auto receive = std::move(pending);
     timeout.stop();
     disconnect(clipboardChange);
-    output.clear();
-    if (text.isEmpty() || term->getForegroundProcessId() != foreground) return;
+    const bool again = std::exchange(retry, false);
+    if (term->getForegroundProcessId() != foreground) return;
+    if (again)
+    {
+        copy(std::move(receive));
+        return;
+    }
+    if (text.isEmpty()) return;
     if (clipboardOnly) qApp->clipboard()->setText(text);
     else if (receive) receive(text);
 }
@@ -235,6 +261,8 @@ void AppSelection::drag(const QString &text)
         auto *data = new QMimeData;
         data->setText(text);
         transfer->setMimeData(data);
+        const auto cancel = connect(this, &QObject::destroyed, transfer, &QDrag::cancel);
         transfer->exec(Qt::CopyAction);
+        QObject::disconnect(cancel);
     });
 }

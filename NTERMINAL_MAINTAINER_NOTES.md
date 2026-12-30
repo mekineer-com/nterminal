@@ -62,7 +62,7 @@ What maintainers must preserve:
 
 | CLI | Why It Has Special Handling | Submit Path |
 |-----|------------------------------|-------------|
-| Claude Code | Fullscreen TUI + strict prompt handling | 8 paced Ctrl+K, Ctrl+U passes over 200ms -> text -> 120ms -> `\r` |
+| Claude Code | Fullscreen TUI + strict prompt handling | 8 paced Ctrl+K, Ctrl+U passes over 200ms -> text with Shift+Enter between lines -> 120ms -> `\r` |
 | Codex CLI | Explicit paste avoids burst Enter suppression; Return press/release emits twice | bracketed text -> 100ms -> single `\r` |
 | Grok Build | Terminal `Esc` should cancel turns consistently | generic submit; terminal `Esc` -> `Ctrl+C` |
 | bash/ash/zsh | Ordinary terminal input | text -> 100ms -> `\r` |

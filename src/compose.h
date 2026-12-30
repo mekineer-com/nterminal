@@ -40,7 +40,7 @@ signals:
 
 private:
     void addEditorActions(QMenu *menu);
-    void insertSelection(QString source);
+    bool insertSelection(QString source);
     QString normalizeSelection(const QString &text) const;
     void positionComposeEditor();
     void applyCurrentTerminalOffset();
@@ -54,6 +54,7 @@ private:
     int m_terminalBottomReserve = 0;
     bool m_rawMode = false;
     bool m_submitInProgress = false;
+    int m_removalStep = 0;
 };
 
 #endif
