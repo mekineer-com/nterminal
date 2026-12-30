@@ -68,6 +68,12 @@ static ComposeInput::Cli selectionApp(TermWidgetImpl *term)
 
 bool AppSelection::eventFilter(QObject *view, QEvent *event)
 {
+    // Claude auto-copies a new highlight. Drain that reply without inserting it
+    // for an earlier empty transfer. An explicit clipboard Copy still stands.
+    if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)
+        && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+        pending = {};
+
     switch (event->type())
     {
     case QEvent::Wheel:
@@ -146,7 +152,10 @@ bool AppSelection::eventFilter(QObject *view, QEvent *event)
     }
     if (first >= 0 && mouse->button() == Qt::LeftButton && event->type() == QEvent::MouseButtonRelease)
     {
-        last = term->reportedMouseCell(mouse->position());
+        // A grabbed release outside the view still reaches the app at the edge.
+        const QRect bounds = term->focusProxy()->rect();
+        last = term->reportedMouseCell(QPoint(qBound(0, mouse->pos().x(), bounds.right()),
+                                              qBound(0, mouse->pos().y(), bounds.bottom())));
         if (first == last || last < 0) forgetRange();
     }
     return false;
@@ -161,23 +170,24 @@ bool AppSelection::copy(std::function<void(const QString &)> receive)
     if (cli == ComposeInput::Cli::Unknown) return false;
     foreground = pid;
     forgetRange();
+    clipboardOnly = !receive;
+    pending = std::move(receive);
     timeout.start(750);
 #if defined(HAVE_XCB_RES) && QT_CONFIG(xcb)
     if (cli == ComposeInput::Cli::Codex)
     {
         clipboardChange = connect(qApp->clipboard(), &QClipboard::dataChanged, this,
-                                  [this, needText = bool(receive), group = foreground] {
+                                  [this, group = foreground] {
             const int owner = clipboardOwner();
             // The account launcher, not Codex, can lead the foreground group.
             if (owner <= 0 || getpgid(owner) != group) return;
             if (owner != group && executableName(QStringLiteral("/proc/%1/").arg(owner)) != "codex") return;
-            if (!needText) return deliver({});
+            if (!pending) return deliver({});
             const QString text = qApp->clipboard()->text();
             if (owner == clipboardOwner()) deliver(text);
         });
     }
 #endif
-    pending = receive ? std::move(receive) : [](const QString &text) { qApp->clipboard()->setText(text); };
     // Codex treats Ctrl+Shift+C as Quit if the highlight is gone. Use Ctrl+Insert.
     term->sendText(cli == ComposeInput::Cli::Codex ? QStringLiteral("\033[2;5~")
                                                   : QStringLiteral("\033[99;6u"));
@@ -210,8 +220,9 @@ void AppSelection::deliver(const QString &text)
     timeout.stop();
     disconnect(clipboardChange);
     output.clear();
-    if (receive && !text.isEmpty() && term->getForegroundProcessId() == foreground)
-        receive(text);
+    if (text.isEmpty() || term->getForegroundProcessId() != foreground) return;
+    if (clipboardOnly) qApp->clipboard()->setText(text);
+    else if (receive) receive(text);
 }
 
 void AppSelection::drag(const QString &text)

@@ -26,6 +26,7 @@ private:
     int last = -1;
     QPointF press;
     bool pickingUp = false;
+    bool clipboardOnly = false;
     QTimer timeout;
     QString output;
     std::function<void(const QString &)> pending;

@@ -38,6 +38,7 @@ if 'x11' in sys.argv[3:]:
     clip = subprocess.Popen([owner, '-quiet', '-selection', 'clipboard'], stdin=subprocess.PIPE,
                             stderr=subprocess.DEVNULL)
     owner.unlink()  # Simulate an upgrade after the client starts but before it copies.
+selected = False
 with (root / 'received').open('ab', buffering=0) as log:
     (root / 'ready').write_text('ready')
     while chunk := os.read(0, 65536):
@@ -48,7 +49,9 @@ with (root / 'received').open('ab', buffering=0) as log:
             clip.stdin.write(b'old binary')
             clip.stdin.close()
         copy_key = b'\x1b[2;5~' if sys.argv[0].endswith('/codex') else b'\x1b[99;6u'
-        if 'blue' in sys.argv[3:] and copy_key in chunk:
+        auto = 'autocopy' in sys.argv[3:] and chunk.endswith(b'm')
+        selected |= auto
+        if auto or (copy_key in chunk and ('blue' in sys.argv[3:] or selected)):
             while (root / 'delay').exists():
                 time.sleep(.01)
             payload = base64.b64encode((root / 'quote').read_bytes())
@@ -108,7 +111,7 @@ if case == 'long Codex submit':
     want = clear + paste((root / 'payload').read_bytes()) + b'\r'
 elif case == 'compose disabled':
     want = b'raw'
-elif case in ('drag', 'transfer', 'scroll-transfer', 'scroll-reselect'):
+elif case in ('drag', 'edge-drag', 'transfer', 'scroll-transfer', 'scroll-reselect'):
     got = (root / 'received').read_bytes()
     reports, sep, tail = got.partition(b'\x1b[99;6u')
     assert reports.startswith(b'\x1b[<0;'), reports
@@ -116,7 +119,9 @@ elif case in ('drag', 'transfer', 'scroll-transfer', 'scroll-reselect'):
         assert b'\x1b[<64;' in reports, reports
     if case == 'scroll-reselect':
         assert reports.count(b'\x1b[<0;') == 4, reports  # Two press/release pairs
-    if case != 'scroll-transfer':
+    if case == 'edge-drag':
+        assert reports.count(b'\x1b[<0;') == 2, reports  # Edge scrolling can add motion after release.
+    elif case != 'scroll-transfer':
         assert reports.endswith(b'm'), reports
     assert sep and tail == paste((root / 'quote').read_bytes()), repr(tail)
     print('PASS', case)
@@ -295,7 +300,7 @@ highlight() {
 }
 # The first drag belongs to the app. The second asks it for clean text.
 awk 'BEGIN {for (i=0; i<30; i++) printf "unwrapped quote "}' > "$tmp/quote"
-for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-reselect \
+for action in drag edge-drag transfer menu codex-menu scroll-copy scroll-transfer scroll-reselect \
     word-menu line-copy wheel-copy extend-copy copy; do
     if test "$action" = codex-menu || test "$action" = word-menu; then
         start python3 "$tmp/codex" "$tmp" on mouse rows blue
@@ -306,6 +311,8 @@ for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-r
     xdotool keydown shift mousemove --window "$window" 16 99 mousedown 1 sleep 0.1 \
         mousemove --window "$window" 160 99 sleep 0.1 mouseup 1 keyup shift
     case "$action" in
+        edge-drag) xdotool mousemove --window "$window" 15 130 mousedown 1 sleep .06 \
+            mousemove --window "$window" 245 "$((height+25))" sleep .08 mouseup 1 ;;
         word-menu) xdotool mousemove --window "$window" 85 130 click --repeat 2 --delay 85 1 ;;
         line-copy) xdotool mousemove --window "$window" 85 130 click --repeat 3 --delay 85 1 ;;
         wheel-copy) xdotool mousemove --window "$window" 15 130 mousedown 1 \
@@ -331,7 +338,7 @@ for action in drag transfer menu codex-menu scroll-copy scroll-transfer scroll-r
             continue
             ;;
     esac
-    if test "$action" = drag; then
+    if test "$action" = drag || test "$action" = edge-drag; then
         xdotool mousemove --window "$window" 75 155 mousedown 1 sleep 0.08 \
             mousemove --window "$window" 120 155 sleep 0.2 \
             mousemove --window "$window" 130 "$((height-15))" sleep 0.1 \
@@ -360,6 +367,16 @@ if grep -q 'unwrapped quote' "$tmp/received"; then
     exit 1
 fi
 echo 'PASS app copy and overlapping requests'
+
+# Claude auto-copies a new highlight even if an earlier Down had nothing to copy.
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows autocopy
+echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+xdotool key ctrl+shift+Down ctrl+shift+Up
+highlight 130
+xdotool sleep .1 key ctrl+shift+Down sleep .15 key ctrl+a ctrl+c
+xclip -selection clipboard -o > "$tmp/copied"
+cmp "$tmp/quote" "$tmp/copied" || { echo 'FAIL: new highlight transferred twice'; exit 1; }
+echo 'PASS auto-copy after empty transfer'
 
 # If the app has no selection, it never responds. Don't leak a release
 # to an app that didn't receive the second press.
