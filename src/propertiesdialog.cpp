@@ -451,12 +451,14 @@ void PropertiesDialog::setFontSample(const QFont & f)
 
 void PropertiesDialog::changeFontButton_clicked()
 {
-    FontDialog dia(fontSampleLabel->font(), this);
-    if (!dia.exec())
-        return;
-    QFont f = dia.getFont();
-    if (QFontInfo(f).fixedPitch())
-        setFontSample(f);
+    auto *dia = new FontDialog(fontSampleLabel->font(), this);
+    dia->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dia, &QDialog::accepted, this, [this, dia] {
+        const QFont f = dia->getFont();
+        if (QFontInfo(f).fixedPitch())
+            setFontSample(f);
+    });
+    dia->open();
 }
 
 void PropertiesDialog::chooseBackgroundImageButton_clicked()
@@ -565,11 +567,12 @@ void PropertiesDialog::bookmarksPathEdited()
 
 void PropertiesDialog::bookmarksButton_clicked()
 {
-    QFileDialog dia(this, tr("Open bookmarks file"));
-    dia.setFileMode(QFileDialog::ExistingFile);
+    auto *dia = new QFileDialog(this, tr("Open bookmarks file"));
+    dia->setAttribute(Qt::WA_DeleteOnClose);
+    dia->setFileMode(QFileDialog::ExistingFile);
     QString xmlStr = tr("XML files (*.xml)");
     QString allStr = tr("All files (*)");
-    dia.setNameFilters(QStringList() << xmlStr << allStr);
+    dia->setNameFilters(QStringList() << xmlStr << allStr);
 
     bool openAppDir(QObject::sender() != bookmarksButton);
     if (!openAppDir) {
@@ -577,9 +580,9 @@ void PropertiesDialog::bookmarksButton_clicked()
         auto path = bookmarksLineEdit->text();
         if (!path.isEmpty() && QFile::exists(path)) {
             if (!path.endsWith(QLatin1String(".xml"))) {
-                dia.selectNameFilter(allStr);
+                dia->selectNameFilter(allStr);
             }
-            dia.selectFile(path);
+            dia->selectFile(path);
         }
         else {
             openAppDir = true;
@@ -591,23 +594,17 @@ void PropertiesDialog::bookmarksButton_clicked()
         if (!appDirStr.isEmpty()) {
             QDir appDir(appDirStr);
             if (appDir.exists()) {
-                dia.setDirectory(appDir);
+                dia->setDirectory(appDir);
             }
         }
     }
 #endif
 
-    if (!dia.exec()) {
-        return;
-    }
-
-    QString fname = dia.selectedFiles().count() ? dia.selectedFiles().at(0) : QString();
-    if (fname.isNull()) {
-        return;
-    }
-
-    bookmarksLineEdit->setText(fname);
-    openBookmarksFile();
+    connect(dia, &QFileDialog::fileSelected, this, [this](const QString &fname) {
+        bookmarksLineEdit->setText(fname);
+        openBookmarksFile();
+    });
+    dia->open();
 }
 
 void PropertiesDialog::openBookmarksFile()

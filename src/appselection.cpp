@@ -61,6 +61,7 @@ void AppSelection::forgetRange()
 
 void AppSelection::cancelTransfer()
 {
+    if (!pending) return; // A queued clipboard Copy has no insertion callback.
     pending = {};
     retry = false;
 }

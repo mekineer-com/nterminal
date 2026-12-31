@@ -447,9 +447,9 @@ void ComposeInput::send()
     if (cli == Cli::Codex)
         impl->bracketPaste(text, true); // Explicit paste completion clears Codex's burst Enter suppression.
     else if (cli == Cli::Claude)
-        // Shift+Enter inserts a line in Claude without leaving executable
-        // newlines in the PTY if the shell takes over before Claude reads it.
-        text.replace(QLatin1Char('\n'), QStringLiteral("\033[13;2u"));
+        // Claude consumes a trailing backslash before Shift+Enter. Encoded
+        // Ctrl+J preserves it without queuing literal newlines for a shell.
+        text.replace(QLatin1Char('\n'), QStringLiteral("\033[106;5u"));
 
     // An agent can exit to a shell between clearing the prompt, pasting and Enter.
     const int group = impl->getForegroundProcessId();
@@ -476,10 +476,8 @@ void ComposeInput::send()
         }
         m_submitInProgress = false;
     };
-    // Only a multiline draft to the original shell can start its own foreground
-    // job before we send Enter. Never grant that exception to an agent.
-    const bool shellLines = cli == Cli::Unknown && text.contains(QLatin1Char('\n'))
-        && group == impl->getShellPID() && isShell(group);
+    // Even a nested shell can start the first command before we send Enter.
+    const bool shellLines = cli == Cli::Unknown && text.contains(QLatin1Char('\n')) && isShell(group);
     const auto submit = [this, target, sameJob, cancel, text, cli, shellLines]() {
         if (!sameJob()) return cancel();
         target->sendText(text);

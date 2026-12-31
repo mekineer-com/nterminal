@@ -757,7 +757,8 @@ void MainWindow::actProperties_triggered()
     auto *dialog = new PropertiesDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(dialog, &PropertiesDialog::propertiesChanged, this, &MainWindow::propertiesChanged);
-    dialog->open();
+    dialog->setModal(true);
+    dialog->show();
 }
 
 void MainWindow::propertiesChanged()

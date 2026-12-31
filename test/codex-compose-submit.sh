@@ -111,7 +111,7 @@ def paste(text):
 if case == 'long Codex submit':
     want = clear + paste((root / 'payload').read_bytes()) + b'\r'
 elif case == 'multiline Claude submit':
-    want = clear + b'first\x1b[13;2umiddle\x1b[13;2ulast\r'
+    want = clear + b'first\\\x1b[106;5umiddle\x1b[106;5ulast\r'
 elif case == 'compose disabled':
     want = b'raw'
 elif case in ('drag', 'edge-drag', 'transfer', 'scroll-transfer', 'scroll-reselect'):
@@ -220,12 +220,18 @@ echo 'PASS background tab exit keeps editor focus'
 
 # The first command can still be running when the last line needs Enter.
 start /bin/sh -c 'cd "$1"; echo ready >ready; exec /bin/sh -i' sh "$tmp"
-printf 'sleep 1\necho done >last\n' > "$tmp/payload"
-xdotool key ctrl+shift+Down
-paste_file "$tmp/payload"
-xdotool key ctrl+Return
-wait_file "$tmp/last"
-echo 'PASS multiline shell submit'
+for mode in original nested; do
+    if test "$mode" = nested; then
+        xdotool key ctrl+shift+Up type 'sh -i'
+        xdotool key Return sleep .3
+    fi
+    printf 'sleep 1\necho done >%s\n' "$mode" > "$tmp/payload"
+    xdotool key ctrl+shift+Down
+    paste_file "$tmp/payload"
+    xdotool key ctrl+Return
+    wait_file "$tmp/$mode"
+    echo "PASS multiline $mode shell submit"
+done
 
 # A program launched with -e can give the terminal to a different job.
 cat > "$tmp/handoff.py" <<'PY'
@@ -268,7 +274,7 @@ echo 'PASS agent exit during submit'
 
 # An unread draft must not leave literal line terminators for the next shell.
 start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on
-printf 'first\nmiddle\nlast' > "$tmp/payload"
+printf '%s\n' 'first\' middle last > "$tmp/payload"
 xdotool key ctrl+shift+Down
 paste_file "$tmp/payload"
 xdotool key ctrl+Return sleep .4
@@ -484,6 +490,18 @@ rm "$tmp/blue"
 xclip -selection clipboard -o > "$tmp/copied"
 cmp "$tmp/quote" "$tmp/copied"
 echo 'PASS retry after a new highlight'
+
+# A queued explicit Copy, unlike an insertion, survives subsequent typing.
+start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows
+echo unrelated | xclip -selection clipboard -i 2>"$tmp/xclip.log"
+xdotool key ctrl+shift+Down ctrl+shift+Up
+highlight 130
+touch "$tmp/blue"
+xdotool key ctrl+c x sleep .9
+rm "$tmp/blue"
+xclip -selection clipboard -o > "$tmp/copied"
+cmp "$tmp/quote" "$tmp/copied"
+echo 'PASS queued clipboard Copy survives typing'
 
 for leave in F6 ctrl+shift+Up; do
     start "$tmp/claude.exe" "$tmp/record.py" "$tmp" on mouse rows blue
