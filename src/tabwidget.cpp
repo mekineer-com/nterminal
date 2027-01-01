@@ -586,36 +586,15 @@ void TabWidget::switchToPrev()
 
 void TabWidget::move(Direction dir)
 {
-    if(count() > 1)
-    {
-        int index = currentIndex();
-        QWidget* child  = widget(index);
-        QString label   = tabText(index);
-        QString toolTip = tabToolTip(index);
-        QIcon   icon    = tabIcon(index);
+    if (count() < 2)
+        return;
 
-        int newIndex = 0;
-        if(dir == Left)
-            if(index == 0)
-                newIndex = count() -1;
-            else
-                newIndex = index - 1;
-        else
-            if(index == count() - 1)
-                newIndex = 0;
-            else
-                newIndex = index + 1;
-
-        setUpdatesEnabled(false);
-        QTabWidget::removeTab(index);
-        newIndex = insertTab(newIndex, child, label);
-        setTabToolTip(newIndex, toolTip);
-        setTabIcon(newIndex, icon);
-        setUpdatesEnabled(true);
-        switchTab(newIndex);
-        child->setFocus();
-        updateTabIndices();
-    }
+    const int index = currentIndex();
+    const int newIndex = (index + (dir == Left ? count() - 1 : 1)) % count();
+    QPointer<QWidget> focus = window()->focusWidget();
+    tabBar()->moveTab(index, newIndex);
+    if (focus)
+        focus->setFocus();
 }
 
 void TabWidget::moveLeft()

@@ -2,6 +2,7 @@
 
 #include <QListWidget>
 #include <QAbstractListModel>
+#include <QPointer>
 
 class TabWidget;
 
@@ -20,7 +21,7 @@ protected:
 private:
     struct AppInfo {
         QString name;
-        int index;
+        QPointer<QWidget> tab;
     };
 
     QList<AppInfo> m_list;

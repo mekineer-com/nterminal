@@ -22,6 +22,7 @@
 #include <QStyleFactory>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QPointer>
 #include <QScreen>
 #include <QWindow>
 
@@ -337,8 +338,10 @@ PropertiesDialog::~PropertiesDialog() = default;
 
 void PropertiesDialog::accept()
 {
+    QPointer<PropertiesDialog> self = this;
     apply();
-    QDialog::accept();
+    if (self)
+        QDialog::accept();
 }
 
 void PropertiesDialog::apply()
@@ -432,7 +435,11 @@ void PropertiesDialog::apply()
     }
     Properties::Instance()->mouseAutoHideDelay = autoDelay;
 
+    // The last terminal can exit while a bookmark prompt is open.
+    QPointer<PropertiesDialog> self = this;
     saveBookmarksFile();
+    if (!self)
+        return;
     // NOTE: Because the path of the bookmarks file may be changed by saveBookmarksFile(),
     // it should be saved only after that.
     Properties::Instance()->bookmarksFile = bookmarksLineEdit->text();
@@ -660,24 +667,23 @@ void PropertiesDialog::saveBookmarksFile()
 
     QFile f(fname);
 
-    // first show a prompt message if needed
-    if (f.exists()) {
-        QMessageBox::StandardButton btn = QMessageBox::Yes;
-        if (fromAppDir) {
-            btn = QMessageBox::question(this, tr("Question"), tr("Do you want to overwrite this bookmarks file?")
-                                                              + QLatin1String("\n%1").arg(fname));
-        }
-        else if (!fname.endsWith(QLatin1String(".xml"))) {
-            btn =  QMessageBox::question(this, tr("Question"), tr("The name of bookmarks file does not end with '.xml'.\nAre you sure that you want to overwrite it?"));
-        }
-        if (btn == QMessageBox::No) {
+    if (f.exists() && (fromAppDir || !fname.endsWith(QLatin1String(".xml")))) {
+        const QString question = fromAppDir
+            ? tr("Do you want to overwrite this bookmarks file?") + QLatin1String("\n%1").arg(fname)
+            : tr("The name of bookmarks file does not end with '.xml'.\nAre you sure that you want to overwrite it?");
+        auto *box = new QMessageBox(QMessageBox::Question, tr("Question"), question,
+                                    QMessageBox::Yes | QMessageBox::No, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        if (box->exec() != QMessageBox::Yes)
             return;
-        }
     }
 
     if (!f.open(QFile::WriteOnly|QFile::Truncate)) {
-        QMessageBox::warning(this, tr("Warning"), tr("Cannot write bookmarks to this file:")
-                                                  + QLatin1String("\n%1").arg(fname));
+        auto *box = new QMessageBox(QMessageBox::Warning, tr("Warning"),
+                                    tr("Cannot write bookmarks to this file:") + QLatin1String("\n%1").arg(fname),
+                                    QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->exec();
     }
     else {
         f.write(bookmarkPlainEdit->toPlainText().toUtf8());
