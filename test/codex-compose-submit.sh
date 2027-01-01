@@ -218,6 +218,15 @@ test ! -s "$tmp/received" && test "$(xclip -selection clipboard -o)" = drafttext
 rm "$tmp/finish"
 echo 'PASS background tab exit keeps editor focus'
 
+# Move C left (ABC -> ACB), then switch left to the recorder in A.
+start python3 "$tmp/record.py" "$tmp" off
+xdotool key ctrl+shift+t sleep .4 key ctrl+shift+t sleep .4 key ctrl+shift+Prior ctrl+Prior
+# Move A while typing first in the terminal, then in the editor.
+xdotool key x alt+shift+Right y ctrl+shift+Down d ctrl+shift+Prior Home e ctrl+a ctrl+shift+Up
+sleep .2
+printf xyed | cmp - "$tmp/received" || { echo 'FAIL: keyboard tab move lost input'; exit 1; }
+echo 'PASS keyboard tab moves keep order and input focus'
+
 # The first command can still be running when the last line needs Enter.
 start /bin/sh -c 'cd "$1"; echo ready >ready; exec /bin/sh -i' sh "$tmp"
 for mode in original nested; do
