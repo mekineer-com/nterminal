@@ -308,10 +308,6 @@ void ComposeInput::updateHeight()
         else
         {
             m_editor->ensureCursorVisible();
-            if (vsb->value() > vsb->maximum())
-            {
-                vsb->setValue(vsb->maximum());
-            }
         }
     }
 
