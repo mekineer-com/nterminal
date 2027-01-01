@@ -592,6 +592,8 @@ void TabWidget::move(Direction dir)
     const int index = currentIndex();
     const int newIndex = (index + (dir == Left ? count() - 1 : 1)) % count();
     QPointer<QWidget> focus = window()->focusWidget();
+    if (isAncestorOf(focus))
+        focus->clearFocus(); // Hiding this tab must not select a pane in its neighbor.
     tabBar()->moveTab(index, newIndex);
     if (focus)
         focus->setFocus();

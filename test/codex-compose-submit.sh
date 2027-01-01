@@ -203,6 +203,16 @@ for popup in editor help terminal tab preferences paste; do
     rm "$tmp/finish"
     echo "PASS exit with $popup open"
 done
+
+# Split A after opening B. Moving B past A must keep A's left pane active.
+printf '[Shortcuts]\nSplit%%20View%%20Left-Right=F9\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
+start python3 "$tmp/record.py" "$tmp" off
+xdotool key ctrl+shift+t sleep .4 key ctrl+Prior F9 sleep .4 key r alt+Left x
+xdotool key ctrl+Next ctrl+shift+Prior ctrl+Next y
+sleep .2
+printf xy | cmp - "$tmp/received" || { echo 'FAIL: tab move changed the neighboring pane'; exit 1; }
+echo 'PASS keyboard tab moves preserve the neighboring pane'
+stop_app
 rm -f "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
 
 # A background tab ending must not route subsequent draft keystrokes to a program.
