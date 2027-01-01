@@ -168,6 +168,21 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
         QAction *cleanup = menu->addAction(tr("Clean up spacing"), m_editor, [this]() {
             QTextCursor cursor = m_editor->textCursor();
             if (!cursor.hasSelection()) cursor.select(QTextCursor::Document);
+            // Keep separators and the next line's indentation outside the edit.
+            const auto *doc = cursor.document();
+            int start = cursor.selectionStart();
+            int end = cursor.selectionEnd();
+            while (start > 0 && start < end && doc->characterAt(start).isSpace()) ++start;
+            if (end < doc->characterCount() - 1)
+            {
+                while (end > start && doc->characterAt(end - 1).isSpace()) --end;
+                const auto block = doc->findBlock(end);
+                const int lineEnd = block.position() + block.length() - 1;
+                if (lineEnd <= cursor.selectionEnd()) end = lineEnd;
+            }
+            if (start == end) return;
+            cursor.setPosition(start);
+            cursor.setPosition(end, QTextCursor::KeepAnchor);
             const QString original = composeTransferText(cursor);
             const QString cleaned = normalizeSelection(original);
             if (cleaned == original) return;
