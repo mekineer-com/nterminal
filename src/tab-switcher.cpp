@@ -10,7 +10,7 @@
 
 enum class AppRole {
     Display = Qt::DisplayRole,
-    Tab     = Qt::UserRole +1
+    Index   = Qt::UserRole +1
 };
 
 // -----------------------------------------------------------------------------------------------------------
@@ -18,8 +18,10 @@ enum class AppRole {
 AppModel::AppModel(QObject* parent, TabWidget* tabs):
     QAbstractListModel(parent)
 {
-    for (QWidget *tab : tabs->history())
-        m_list.append({tabs->tabText(tabs->indexOf(tab)), tab});
+    for(QWidget* w: tabs->history()) {
+        int index = w->property("tab_index").toInt();
+        m_list.append({tabs->tabText(index), index});
+    }
 }
 
 int AppModel::rowCount(const QModelIndex& /*parent*/) const
@@ -35,8 +37,8 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
     switch(static_cast<AppRole>(role)) {
     case AppRole::Display:
         return m_list[index.row()].name;
-    case AppRole::Tab:
-        return QVariant::fromValue(m_list[index.row()].tab.data());
+    case AppRole::Index:
+        return m_list[index.row()].index;
     }
 
     return {};
@@ -106,8 +108,6 @@ TabSwitcher::~TabSwitcher() = default;
 
 void TabSwitcher::showSwitcher()
 {
-    if (auto *previous = model())
-        previous->deleteLater();
     setModel(new AppModel(this, m_tabs));
 
     if (!model()->rowCount())
@@ -177,12 +177,7 @@ void TabSwitcher::timer()
 void TabSwitcher::closeEvent(QCloseEvent *)
 {
     m_timer->stop();
-    auto *tab = currentIndex().data(static_cast<int>(AppRole::Tab)).value<QWidget *>();
-    if (!tab)
-        return;
-    const int index = m_tabs->indexOf(tab);
-    if (index >= 0)
-        Q_EMIT activateTab(index);
+    Q_EMIT activateTab(model()->data(model()->index(currentIndex().row(), 0), static_cast<int>(AppRole::Index)).value<int>());
 }
 
 // -----------------------------------------------------------------------------------------------------------

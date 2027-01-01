@@ -9,6 +9,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QTextBlock>
 #include <QKeyEvent>
+#include <QMetaObject>
 #include <QScrollBar>
 #include <QRegularExpression>
 #include <QFile>
@@ -19,7 +20,7 @@
 #include <QMenu>
 #include <QAction>
 #include <QScopedValueRollback>
-#include <QtMath>
+#include <cmath>
 #include <algorithm>
 #include <utility>
 #include <termios.h>
@@ -39,41 +40,9 @@ public:
                   std::function<void()> copySelection)
         : QPlainTextEdit(parent), m_cleanup(std::move(cleanup)), m_copySelection(std::move(copySelection)) {}
 
-    bool inMouseMove = false;
-    bool closeAfterDrag = false;
-
 protected:
-    void mouseMoveEvent(QMouseEvent *event) override
-    {
-        // Qt still uses the editor after its nested drag loop returns.
-        QScopedValueRollback moving(inMouseMove, true);
-        QPlainTextEdit::mouseMoveEvent(event);
-        if (closeAfterDrag)
-        {
-            closeAfterDrag = false;
-            QTimer::singleShot(0, window(), &QWidget::close);
-        }
-    }
-
     bool event(QEvent *event) override
     {
-        // X11 repeats pair a release and press at the same instant. Qt
-        // sometimes misses that pair when they arrive in separate batches.
-        if (event->type() == QEvent::KeyRelease || event->type() == QEvent::ShortcutOverride ||
-            event->type() == QEvent::KeyPress)
-        {
-            auto *key = static_cast<QKeyEvent *>(event);
-            if (key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter)
-            {
-                if (event->type() == QEvent::KeyRelease)
-                    m_enterRelease = key->timestamp();
-                else if (m_enterRelease && key->timestamp() == m_enterRelease && key->modifiers().testFlag(Qt::ControlModifier))
-                {
-                    event->accept();
-                    return true;
-                }
-            }
-        }
         if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
             && !Properties::Instance()->terminalKeys)
         {
@@ -126,7 +95,6 @@ protected:
     }
 
 private:
-    ulong m_enterRelease = 0;
     std::function<QString(const QString &)> m_cleanup;
     std::function<void()> m_copySelection;
     enum class Drop { None, Internal, External, Rejected };
@@ -166,6 +134,11 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
       m_container(container),
       m_tabulator(tabulator)
 {
+    if (!isActive())
+    {
+        return;
+    }
+
     m_editor = new ComposeEditor(container, [this](const QString &text) {
         return normalizeSelection(text);
     }, [tabulator] { tabulator->copySelection(); });
@@ -173,6 +146,11 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
     m_editor->setFrameShape(QFrame::NoFrame);
     m_editor->setTabChangesFocus(false);
     m_editor->setUndoRedoEnabled(true);
+    connect(m_editor->document(), &QTextDocument::contentsChanged, this, [this] {
+        // Undo may already have put the draft back while delivery was pending.
+        if (m_submitInProgress && m_editor->document()->availableUndoSteps() < m_removalStep)
+            m_removalStep = 0;
+    });
     m_editor->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_editor->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_editor->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
@@ -189,16 +167,14 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
         auto *separator = menu->insertSeparator(menu->actions().first());
         QAction *cleanup = menu->addAction(tr("Clean up spacing"), m_editor, [this]() {
             QTextCursor cursor = m_editor->textCursor();
-            const bool selected = cursor.hasSelection();
-            if (!selected) cursor.select(QTextCursor::Document);
+            if (!cursor.hasSelection()) cursor.select(QTextCursor::Document);
             const QString original = composeTransferText(cursor);
-            const QString cleaned = normalizeSelection(original, selected);
+            const QString cleaned = normalizeSelection(original);
             if (cleaned == original) return;
             cursor.beginEditBlock();
             cursor.insertText(cleaned);
             cursor.endEditBlock();
             m_editor->setTextCursor(cursor);
-            cursor.document()->setModified(false);
         });
         cleanup->setEnabled(!m_editor->isReadOnly() && !m_editor->document()->isEmpty());
         menu->insertAction(separator, cleanup);
@@ -207,8 +183,12 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
         delete menu;
     });
 
-    connect(m_editor->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
-            this, &ComposeInput::updateHeight, Qt::QueuedConnection);
+    if (QAbstractTextDocumentLayout *layout = m_editor->document()->documentLayout())
+    {
+        connect(layout, &QAbstractTextDocumentLayout::documentSizeChanged, this, [this](const QSizeF &) {
+            QMetaObject::invokeMethod(this, &ComposeInput::updateHeight, Qt::QueuedConnection);
+        });
+    }
 
     auto *submit = new QShortcut(m_editor);
     submit->setKeys({Qt::CTRL | Qt::Key_Return, Qt::CTRL | Qt::Key_Enter});
@@ -217,13 +197,6 @@ ComposeInput::ComposeInput(QWidget *container, TabWidget *tabulator, QObject *pa
     connect(submit, &QShortcut::activated, this, &ComposeInput::send);
 
     setRawInputMode(false);
-}
-
-bool ComposeInput::deferCloseDuringDrag()
-{
-    auto *editor = static_cast<ComposeEditor *>(m_editor);
-    editor->closeAfterDrag = editor->inMouseMove;
-    return editor->closeAfterDrag;
 }
 
 void ComposeInput::addEditorActions(QMenu *menu)
@@ -273,30 +246,59 @@ TermWidgetImpl *ComposeInput::currentImpl()
 
 void ComposeInput::updateHeight()
 {
-    int maxLines = qEnvironmentVariableIntValue("NTERMINAL_COMPOSE_MAX_LINES");
-    if (maxLines < 2) maxLines = 12;
-
-    const auto *doc = m_editor->document();
-    const int padding = 8 + 2 * (m_editor->frameWidth() + qCeil(doc->documentMargin()));
-    int rows = 0;
-    qreal height = 0;
-    for (auto block = doc->begin(); block.isValid() && rows <= maxLines; block = block.next())
+    if (m_editor == nullptr)
     {
-        // Force wrapping before measuring. Qt rounds each laid-out row separately.
-        doc->documentLayout()->blockBoundingRect(block);
-        const auto *layout = block.layout();
-        for (int i = 0; i < layout->lineCount() && rows + i < maxLines; ++i)
-            height += layout->lineAt(i).height();
-        rows += layout->lineCount();
+        return;
     }
 
-    m_editorBaselineHeight = padding + m_editor->fontMetrics().lineSpacing();
-    m_editor->setFixedHeight(rows <= 1 ? m_editorBaselineHeight : padding + qCeil(height));
-    m_terminalBottomReserve = m_editorBaselineHeight + std::max(2, m_editor->fontMetrics().xHeight() / 2);
-    if (rows <= maxLines)
-        m_editor->verticalScrollBar()->setValue(0);
-    else
-        m_editor->ensureCursorVisible();
+    bool ok = false;
+    int maxLines = qEnvironmentVariableIntValue("NTERMINAL_COMPOSE_MAX_LINES", &ok);
+    if (!ok || maxLines < 2)
+    {
+        maxLines = 12;
+    }
+
+    int visualLines = 0;
+    for (QTextBlock block = m_editor->document()->begin(); block.isValid(); block = block.next())
+    {
+        const QTextLayout *layout = block.layout();
+        const int blockLines = (layout != nullptr) ? layout->lineCount() : 0;
+        visualLines += std::max(1, blockLines);
+    }
+    visualLines = std::max(1, visualLines);
+    visualLines = std::min(visualLines, maxLines);
+
+    const QFontMetrics fm(m_editor->font());
+    const int padding = 8;
+    const int frame = m_editor->frameWidth() * 2;
+    const int docMargin = static_cast<int>(std::ceil(m_editor->document()->documentMargin()));
+    const int marginPx = docMargin * 2;
+    const int oneLineHeight = frame + padding + marginPx + fm.lineSpacing();
+    const int newHeight = frame + padding + marginPx + (visualLines * fm.lineSpacing());
+
+    m_editor->setFixedHeight(newHeight);
+    m_editorHeight = newHeight;
+    m_editorBaselineHeight = oneLineHeight;
+    m_terminalBottomReserve = oneLineHeight + std::max(2, fm.xHeight() / 2);
+
+    // If all visual rows fit under the compose cap, there should be no
+    // internal editor scroll. Keep it pinned to the top so first wrapped rows
+    // do not get hidden after a paste-triggered reflow.
+    if (QScrollBar *vsb = m_editor->verticalScrollBar())
+    {
+        if (visualLines < maxLines)
+        {
+            vsb->setValue(vsb->minimum());
+        }
+        else
+        {
+            m_editor->ensureCursorVisible();
+            if (vsb->value() > vsb->maximum())
+            {
+                vsb->setValue(vsb->maximum());
+            }
+        }
+    }
 
     positionComposeEditor();
     applyCurrentTerminalOffset();
@@ -313,6 +315,12 @@ void ComposeInput::focusTerminal()
 
 void ComposeInput::setRawInputMode(bool raw)
 {
+    if (m_editor == nullptr)
+    {
+        return;
+    }
+
+    m_rawMode = raw;
     m_editor->setVisible(!raw);
 
     if (raw)
@@ -372,20 +380,21 @@ ComposeInput::Cli ComposeInput::detectCli(TermWidgetImpl *impl)
     return Cli::Unknown;
 }
 
-QString ComposeInput::normalizeSelection(const QString &text, bool keepBreaks) const
+QString ComposeInput::normalizeSelection(const QString &text) const
 {
     QString cleaned = text;
-    cleaned.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    cleaned.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    cleaned.remove(QLatin1Char('\r'));
 
     static const QRegularExpression trailingWhitespace(QStringLiteral("[ \\t]+(?=\\n|$)"));
     cleaned.replace(trailingWhitespace, QString());
 
-    // A selected newline may be the only separator from unselected text.
-    if (!keepBreaks)
+    while (cleaned.startsWith(QLatin1Char('\n')))
     {
-        while (cleaned.startsWith(QLatin1Char('\n'))) cleaned.remove(0, 1);
-        while (cleaned.endsWith(QLatin1Char('\n'))) cleaned.chop(1);
+        cleaned.remove(0, 1);
+    }
+    while (cleaned.endsWith(QLatin1Char('\n')))
+    {
+        cleaned.chop(1);
     }
 
     if (!cleaned.startsWith(QStringLiteral("● ")) && !cleaned.startsWith(QStringLiteral("• ")))
@@ -393,7 +402,7 @@ QString ComposeInput::normalizeSelection(const QString &text, bool keepBreaks) c
     const auto lines = cleaned.split(QLatin1Char('\n'));
     // Ambiguous blocks (lists, quotes, code) keep their original line breaks.
     static const QRegularExpression structured(QStringLiteral(
-        R"(^(?:\s|[-+*•●]\s|\d+[.)]\s|\*\*[^*]+:\*\*|\+--|[#>|`~⎿\x{2500}-\x{257f}]))"));
+        R"(^(?:\s|[-+*•●]\s|\d+[.)]\s|\*\*[^*]+:\*\*|[#>|`~⎿]))"));
     QString result = lines.first();
     if (structured.match(result.mid(2)).hasMatch()) return cleaned;
     for (qsizetype i = 1; i < lines.size(); ++i)
@@ -417,13 +426,14 @@ QString ComposeInput::normalizeSelection(const QString &text, bool keepBreaks) c
 
 void ComposeInput::send()
 {
-    if (m_submitInProgress) return;
+    if (m_editor == nullptr || m_submitInProgress) return;
 
     QTextCursor cursor = m_editor->textCursor();
     const QString draft = composeTransferText(cursor);
     QString text = draft;
     // Enter supplies the last newline, including for a selection made with Shift+Down.
-    if (text.endsWith(QLatin1Char('\n'))) text.chop(1);
+    if (text.endsWith(QStringLiteral("\r\n"))) text.chop(2);
+    else if (text.endsWith(QLatin1Char('\n')) || text.endsWith(QLatin1Char('\r'))) text.chop(1);
     if (text.trimmed().isEmpty())
     {
         if (cursor.hasSelection())
@@ -449,31 +459,31 @@ void ComposeInput::send()
         return target && target->getForegroundProcessId() == group && detectCli(target) == cli;
     };
     m_submitInProgress = true;
-    // Track the original text, not a gap to restore if the program exits.
-    if (!cursor.hasSelection())
-        cursor.select(QTextCursor::Document);
-    const int start = cursor.selectionStart(), end = cursor.selectionEnd();
-    cursor.setPosition(end);
-    m_editor->setTextCursor(cursor);
-    cursor.setPosition(start);
-    cursor.setPosition(end, QTextCursor::KeepAnchor);
-    m_editor->document()->setModified(false); // Start a separate Undo step for new typing.
+    if (!cursor.hasSelection()) cursor.select(QTextCursor::Document);
+    cursor.removeSelectedText();
+    m_removalStep = m_editor->document()->availableUndoSteps();
+    // Track the gap even if typing continues before a cancelled submit returns.
     cursor.setKeepPositionOnInsert(true);
+    const auto cancel = [this, cursor, draft, revision = m_editor->document()->revision()]() {
+        auto *doc = m_editor->document();
+        if (doc->revision() == revision)
+            m_editor->undo();
+        else if (m_removalStep)
+        {
+            QTextCursor restore(doc);
+            restore.setPosition(cursor.position());
+            restore.insertText(draft);
+        }
+        m_submitInProgress = false;
+    };
     // Even a nested shell can start the first command before we send Enter.
     const bool shellLines = cli == Cli::Unknown && text.contains(QLatin1Char('\n')) && isShell(group);
-    const auto submit = [this, target, sameJob, cursor, draft, text, cli, shellLines]() {
-        if (!sameJob()) { m_submitInProgress = false; return; }
+    const auto submit = [this, target, sameJob, cancel, text, cli, shellLines]() {
+        if (!sameJob()) return cancel();
         target->sendText(text);
-        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, target, shellLines, sameJob, cursor, draft]() mutable {
-            if (target && (shellLines || sameJob()))
-            {
-                target->sendText(QString(QLatin1Char('\r')));
-                // Don't erase a replacement or discard a pending Redo.
-                auto *doc = cursor.document();
-                if (cursor.position() > cursor.anchor() && !(doc->isModified() && doc->isRedoAvailable())
-                    && cursor.selection().toPlainText() == draft)
-                    cursor.removeSelectedText();
-            }
+        QTimer::singleShot(cli == Cli::Claude ? 120 : 100, this, [this, target, shellLines, sameJob, cancel]() {
+            if (!target || (!shellLines && !sameJob())) return cancel();
+            target->sendText(QString(QLatin1Char('\r')));
             m_submitInProgress = false;
         });
     };
@@ -492,11 +502,13 @@ void ComposeInput::send()
         for (int i = 0; i < passes; ++i) clearInputPass(impl);
         submit();
     }
+
+    updateHeight();
 }
 
 void ComposeInput::transferToTerminal()
 {
-    if (m_editor->isHidden() || m_submitInProgress) return;
+    if (m_editor == nullptr || m_rawMode || m_submitInProgress) return;
 
     QTextCursor cursor = m_editor->textCursor();
     QString text = cursor.selection().toPlainText();
@@ -514,7 +526,7 @@ void ComposeInput::transferToTerminal()
     {
         // A whole-line selection includes its final newline; don't send it as Enter.
         if (text.endsWith(QLatin1Char('\n'))) text.chop(1);
-        if (text.contains(QLatin1Char('\n')))
+        if (text.contains(QLatin1Char('\n')) || text.contains(QLatin1Char('\r')))
         {
             QToolTip::showText(m_editor->mapToGlobal(QPoint()), tr("Multiline transfer needs bracketed paste."), m_editor);
             return;
@@ -529,7 +541,7 @@ void ComposeInput::transferToTerminal()
 
 void ComposeInput::transferFromTerminal()
 {
-    if (m_submitInProgress) return;
+    if (m_editor == nullptr || m_submitInProgress) return;
 
     TermWidgetImpl *impl = currentImpl();
     if (impl == nullptr) return;
@@ -537,7 +549,7 @@ void ComposeInput::transferFromTerminal()
     const QString source = impl->selectedTextForCopy();
     if (source.isEmpty())
     {
-        if (!m_editor->isHidden()) m_editor->setFocus(Qt::OtherFocusReason);
+        if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
         const QTextCursor cursor = m_editor->textCursor();
         const int revision = m_editor->document()->revision();
         impl->appSelection.copy([self = QPointer<ComposeInput>(this), impl, cursor, revision](const QString &text) {
@@ -556,7 +568,7 @@ bool ComposeInput::insertSelection(QString source)
     if (Properties::Instance()->cleanIncomingText) source = normalizeSelection(source);
     if (source.trimmed().isEmpty())
     {
-        if (!m_editor->isHidden()) m_editor->setFocus(Qt::OtherFocusReason);
+        if (!m_rawMode) m_editor->setFocus(Qt::OtherFocusReason);
         return false;
     }
 
@@ -567,6 +579,11 @@ bool ComposeInput::insertSelection(QString source)
 
 void ComposeInput::onHostLayoutChanged()
 {
+    if (m_editor == nullptr)
+    {
+        return;
+    }
+
     const bool rewrap = m_container->width() != m_editor->width();
     positionComposeEditor();
     if (rewrap) updateHeight();
@@ -575,24 +592,50 @@ void ComposeInput::onHostLayoutChanged()
 
 void ComposeInput::positionComposeEditor()
 {
+    if (m_editor == nullptr || m_container == nullptr)
+    {
+        return;
+    }
+
+    const int width = m_container->width();
     const int height = m_editor->height();
-    m_editor->setGeometry(0, std::max(0, m_container->height() - height), m_container->width(), height);
+    const int top = std::max(0, m_container->height() - height);
+    m_editor->setGeometry(0, top, width, height);
     m_editor->raise();
 }
 
 void ComposeInput::applyCurrentTerminalOffset()
 {
-    auto *holder = m_tabulator->terminalHolder();
-    if (!holder) return;
-    for (auto *term : holder->findChildren<TermWidget*>())
+    if (m_tabulator == nullptr)
     {
-        auto *impl = term->impl();
-        const int bottom = impl->mapTo(m_container, QPoint(0, impl->height())).y();
-        const int inset = m_editor->isHidden() ? 0 : std::max(0, bottom - m_editor->y());
-        // Reserve only the first row in bottom panes. Draft growth must not resize the PTY.
-        const bool bottomPane = !m_editor->isHidden() && bottom > m_container->height() - m_editorBaselineHeight;
-        impl->setRenderBottomReserve(bottomPane ? m_terminalBottomReserve : 0);
-        impl->setRenderTopOffset(bottomPane ? std::min(0, m_editorBaselineHeight - m_editor->height()) : -inset);
-        impl->setSearchBarBottomInset(inset);
+        return;
     }
+
+    const int offset = -currentComposeOffset();
+    const bool composeVisible = (m_editor != nullptr && !m_rawMode);
+    const int reserve = composeVisible ? m_terminalBottomReserve : 0;
+    const int searchInset = composeVisible ? std::max(0, m_editorHeight) : 0;
+    const QList<TermWidget*> terms = m_tabulator->findChildren<TermWidget*>();
+    for (TermWidget *t : terms)
+    {
+        if (TermWidgetImpl *impl = t != nullptr ? t->impl() : nullptr)
+        {
+            // Intentional one-time PTY resize can happen here when reserve flips
+            // from 0 to non-zero (or back), so the app's usable rows match the
+            // compose-reserved area. Compose growth itself uses top offset and
+            // should not cause ongoing resize churn.
+            impl->setRenderBottomReserve(reserve);
+            impl->setRenderTopOffset(offset);
+            impl->setSearchBarBottomInset(searchInset);
+        }
+    }
+}
+
+int ComposeInput::currentComposeOffset() const
+{
+    if (m_editor == nullptr || m_rawMode)
+    {
+        return 0;
+    }
+    return std::max(0, m_editorHeight - m_editorBaselineHeight);
 }

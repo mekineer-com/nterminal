@@ -357,9 +357,10 @@ QDBusObjectPath QTerminalApp::newWindow(const QHash<QString,QVariant> &termArgs)
 
 QDBusObjectPath QTerminalApp::getActiveWindow()
 {
-    if (auto *window = qobject_cast<MainWindow*>(activeWindow()))
-        return window->getDbusPath();
-    return QDBusObjectPath("/");
+    QWidget *aw = activeWindow();
+    if (aw == nullptr)
+        return QDBusObjectPath("/");
+    return qobject_cast<MainWindow*>(aw)->getDbusPath();
 }
 
 bool QTerminalApp::isDropMode() {

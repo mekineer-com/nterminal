@@ -55,8 +55,6 @@ What users expect:
 
 What maintainers must preserve:
 - `m_submitInProgress` prevents accidental double submit races.
-- Keep the draft until Enter goes to the intended program. Remove only
-  the unchanged submitted range so new typing survives. (Aster)
 - CLI detection uses the foreground program (the shell PID if no foreground PID is available), not words in its arguments.
 - Unknown CLI path must stay safe for normal shells.
 
@@ -132,12 +130,21 @@ The wrapped-line bug family is timing + geometry sensitive.
 Current stabilization stack (keep together):
 1. Listen to `QAbstractTextDocumentLayout::documentSizeChanged`.
 2. Queue `updateHeight()` using `Qt::QueuedConnection`.
-3. Measure actual wrapped line heights up to the cap, preserving the single-line baseline.
-4. Keep internal editor scroll pinned to top through the max-line cap.
+3. Count visual rows from per-block `layout()->lineCount()`.
+4. Keep internal editor scroll pinned to top while under the max-line cap.
 5. Include document margin in height math.
 
-Multiplying the estimated line spacing by 12 hid the first row at the
-default cap. Check both ends with `python3 test/check-compose-cleanup.py`. (Aster)
+Known edge case still seen sometimes:
+- At exactly the cap boundary (line 12 default), a transient phantom row can appear in narrow wrapped-content sequences.
+- This is most visible at exactly line 12 (not line 11 and not line 13), which points to a cap-boundary unit mismatch instead of a general wrapping bug.
+
+Likely root cause:
+- Row-count units and pixel geometry are still not perfectly aligned at the cap boundary.
+
+Future root-fix direction:
+- Keep row counts only for cap decisions.
+- Compute final height from actual layout pixel extents.
+- Remove magic vertical constants (for example fixed padding values) from row math and apply measured insets in one place.
 
 ## Known Limitations
 

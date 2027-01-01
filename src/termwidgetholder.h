@@ -87,7 +87,6 @@ class TermWidgetHolder : public QWidget
         void renameSession();
         void termTitleChanged(QString title, QString icon) const;
         void termFocusChanged();
-        void layoutChanged();
 
     private:
         QString m_wdir;
