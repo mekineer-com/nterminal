@@ -12,7 +12,8 @@ source = (root / 'src/compose.cpp').read_text()
 menu = re.search(r'    m_editor->setContextMenuPolicy.*?^    \}\);', source, re.M | re.S)
 normalizer = re.search(r'^QString ComposeInput::normalizeSelection.*?^\}', source, re.M | re.S)
 editor = re.search(r'^class ComposeEditor.*?^\};', source, re.M | re.S)
-assert menu and normalizer and editor
+height = re.search(r'^void ComposeInput::updateHeight.*?^\}', source, re.M | re.S)
+assert menu and normalizer and editor and height
 fixture = r'''
 #include <QtWidgets>
 #include <functional>
@@ -38,7 +39,11 @@ public:
 '''+menu.group()+r'''
     }
     ~ComposeInput() { delete m_editor; }
-    QString normalizeSelection(const QString &) const;
+    int m_editorBaselineHeight = 0, m_terminalBottomReserve = 0;
+    void positionComposeEditor() {}
+    void applyCurrentTerminalOffset() {}
+    void updateHeight();
+    QString normalizeSelection(const QString &, bool keepBreaks = false) const;
     void clean(bool enabled = true) {
         QTimer::singleShot(0, [enabled]() {
             auto *menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -53,7 +58,7 @@ public:
         emit m_editor->customContextMenuRequested(QPoint(5, 5));
     }
 };
-'''+normalizer.group()+r'''
+'''+normalizer.group()+height.group()+r'''
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     int failures = 0;
@@ -66,6 +71,13 @@ int main(int argc, char **argv) {
     ComposeInput input;
     auto *editor = input.m_editor;
     editor->show();
+    qputenv("NTERMINAL_COMPOSE_MAX_LINES", "12");
+    editor->setPlainText(QString("row\n").repeated(11) + "last");
+    editor->moveCursor(QTextCursor::End);
+    input.updateHeight();
+    app.processEvents();
+    Q_ASSERT(editor->cursorRect(QTextCursor(editor->document())).top() >= 0);
+    Q_ASSERT(editor->cursorRect().bottom() < editor->viewport()->height());
     const QString original = "first  \n  second \t\n\n";
     editor->setPlainText(original);
     input.clean();
@@ -86,6 +98,14 @@ int main(int argc, char **argv) {
     input.clean(false);
     Q_ASSERT(editor->toPlainText() == selected);
     editor->setReadOnly(false);
+    cursor = editor->textCursor();
+    cursor.setPosition(selected.indexOf("first"));
+    cursor.setPosition(selected.lastIndexOf("keep"), QTextCursor::KeepAnchor);
+    editor->setTextCursor(cursor);
+    input.clean();
+    expect("linewise cleanup keeps the following line separate", editor->toPlainText(), "keep  \nfirst\n  second\nkeep  ");
+    expect("mixed line endings", input.normalizeSelection("a\rb\r\nc"), "a\nb\nc");
+    expect("indented boundary", input.normalizeSelection("first  \n  ", true), "first\n");
     const QString first = QStringLiteral("A sentence long enough to wrap at the terminal edge");
     const QString wrapped[] = { "● " + first + "\n  continues.", "• " + first + "\n  continues.\n\n  Another paragraph." };
     const QString formatted[] = { "● " + first + " continues.", "• " + first + " continues.\n\nAnother paragraph." };
@@ -96,6 +116,8 @@ int main(int argc, char **argv) {
     }
     for (const QString &block : {
              QStringLiteral("services:\n  web:\n    image: nginx"),
+             "● " + first + "\n  ┌───────┐",
+             "● " + first + "\n  +-------+",
              "● " + first + "\n  short line\n  final line",
              QStringLiteral("● Read(/some/long/path/to/the/original/file.cpp)\n  ⎿  Read 633 lines"),
              "• " + first + "\n  **Label:** not a continuation"}) {

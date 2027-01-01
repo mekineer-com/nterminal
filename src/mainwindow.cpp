@@ -154,7 +154,7 @@ MainWindow::MainWindow(TerminalConfig &cfg,
        the main window; otherwise, the initial prompt might
        get jumbled because of changes in internal geometry. */
     addNewTab(m_config);
-    if (m_compose != nullptr && m_compose->isActive())
+    if (m_compose != nullptr)
     {
         m_compose->setRawInputMode(false);
         m_compose->focusTerminal();
@@ -180,8 +180,8 @@ MainWindow::~MainWindow()
 
 void MainWindow::setupComposeInput()
 {
+    if (!ComposeInput::isActive()) return;
     m_compose = new ComposeInput(centralwidget, consoleTabulator, this);
-    if (!m_compose->isActive()) return;
     centralwidget->installEventFilter(this);
     connect(m_compose, &ComposeInput::helpRequested, this, [this]() { showHelp(false); });
 
@@ -203,8 +203,8 @@ void MainWindow::setupComposeInput()
         QObject::disconnect(m_composeFocusConnection);
         if (auto *holder = consoleTabulator->terminalHolder())
         {
-            m_composeFocusConnection = connect(holder, &TermWidgetHolder::termFocusChanged,
-                                               m_compose, &ComposeInput::onHostLayoutChanged);
+            m_composeFocusConnection = connect(holder, &TermWidgetHolder::layoutChanged,
+                                               m_compose, &ComposeInput::onHostLayoutChanged, Qt::QueuedConnection);
             m_compose->onHostLayoutChanged();
         }
     });
@@ -672,6 +672,11 @@ bool MainWindow::closePrompt(const QString &title, const QString &text)
 
 void MainWindow::closeEvent(QCloseEvent *ev)
 {
+    if (m_compose && m_compose->deferCloseDuringDrag())
+    {
+        ev->ignore();
+        return;
+    }
     bool shouldClose = true;
     if (Properties::Instance()->askOnExit && consoleTabulator->count() > 0)
     {

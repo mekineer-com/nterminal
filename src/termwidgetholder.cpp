@@ -281,6 +281,7 @@ void TermWidgetHolder::splitCollapse(TermWidget * term)
     if (hadFocus)
         setInitialFocus();
     parent->update();
+    Q_EMIT layoutChanged();
 }
 
 TermWidget * TermWidgetHolder::split(TermWidget *term, Qt::Orientation orientation, TerminalConfig cfg)
@@ -300,6 +301,7 @@ TermWidget * TermWidgetHolder::split(TermWidget *term, Qt::Orientation orientati
     sizes << 1 << 1;
 
     QSplitter *s = new QSplitter(orientation, this);
+    connect(s, &QSplitter::splitterMoved, this, &TermWidgetHolder::layoutChanged);
     s->setFocusPolicy(Qt::NoFocus);
     s->insertWidget(0, term);
 
@@ -313,6 +315,7 @@ TermWidget * TermWidgetHolder::split(TermWidget *term, Qt::Orientation orientati
     parent->setSizes(parentSizes);
 
     w->setFocus(Qt::OtherFocusReason);
+    Q_EMIT layoutChanged();
     return w;
 }
 

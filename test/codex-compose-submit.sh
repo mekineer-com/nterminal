@@ -178,9 +178,9 @@ editor_menu() {
     xdotool mousemove --window "$window" 55 "$((height-13))" click 3 sleep .15
 }
 
-# Close the last terminal while a popup is still open.
+# Close the last terminal during a drag or while a popup is open.
 ulimit -c 0
-for popup in editor help terminal tab preferences paste; do
+for popup in editor help terminal tab preferences drag paste; do
     if test "$popup" = paste; then
         printf '[General]\nConfirmMultilinePaste=true\n' > "$XDG_CONFIG_HOME/qterminal.org/qterminal.ini"
     fi
@@ -192,11 +192,16 @@ for popup in editor help terminal tab preferences paste; do
         tab) xdotool mousemove --window "$window" 60 40 click 3 sleep .2 ;;
         preferences) xdotool mousemove --window "$window" 45 144 click 3 sleep .2 key Up Return sleep .4
             xdotool search --onlyvisible --name 'Terminal settings' >/dev/null ;;
+        drag) height=$(xdotool getwindowgeometry --shell "$window" | sed -n 's/^HEIGHT=//p')
+            xdotool key ctrl+shift+Down type 'drag from the editor'
+            xdotool key ctrl+a mousemove --window "$window" 45 "$((height-12))" mousedown 1 sleep .1 \
+                mousemove --window "$window" 85 100 sleep .3 ;;
         paste) printf 'one\ntwo' | xclip -selection clipboard -i 2>"$tmp/xclip.log"
             xdotool key ctrl+shift+Up ctrl+shift+v sleep .2
             xdotool search --onlyvisible --name 'Paste multiline text' >/dev/null ;;
     esac
     touch "$tmp/finish"
+    if test "$popup" = drag; then xdotool sleep .3 mouseup 1; fi
     for attempt in $(seq 1 40); do kill -0 "$app" 2>/dev/null || break; sleep .1; done
     if kill -0 "$app" 2>/dev/null || ! wait "$app"; then echo "FAIL $popup exit"; exit 1; fi
     app=
@@ -270,6 +275,8 @@ xdotool key ctrl+Return x sleep .6
 test ! -s "$tmp/received" || { echo 'FAIL: input reached the next job'; exit 1; }
 xdotool key ctrl+a ctrl+c
 test "$(xclip -selection clipboard -o)" = unsentx || { echo 'FAIL: draft lost on exit'; exit 1; }
+xdotool key ctrl+z ctrl+a ctrl+c
+test "$(xclip -selection clipboard -o)" = unsent || { echo 'FAIL: Undo lost the cancelled draft'; exit 1; }
 echo 'PASS agent exit during submit'
 
 # An unread draft must not leave literal line terminators for the next shell.
